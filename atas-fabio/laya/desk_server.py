@@ -35,6 +35,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+from laya_session import base_args, claude_env  # noqa: E402  (the same fast Claude Code options as Laya's reads)
 DESK = ROOT / "app" / "laya-desk.html"
 REPORTS = ROOT / "reports"
 LOGS = ROOT / "logs"
@@ -147,8 +149,7 @@ class Desk:
             argv += ["--token", self.a.token]
         if self.a.claude != "claude":
             argv += ["--claude", self.a.claude]
-        if model:
-            argv += ["--model", model]
+        argv += ["--model", model or "default"]          # "" = the trader chose Claude Code's own default
         if skill:
             argv += ["--skill-command", skill]
         return argv
@@ -169,13 +170,9 @@ class Desk:
     def ask(self, prompt: str, model: str, skill: str) -> str:
         head = (skill.strip() + "\n\n") if skill else ""
         full = (head + "Use your Fabio order-flow skill for this answer.\n\nDESK_QUESTION:\n" + prompt)
-        args = shlex.split(self.a.claude) + ["-p", "--allowedTools", "Skill", "Read", "Glob", "Grep", "--output-format", "json",
-                                             "--max-turns", "10", "--permission-mode", "dontAsk"]
-        if model:
-            args += ["--model", model]
-        env = dict(os.environ)
-        env.setdefault("CLAUDE_CODE_SYNC_SKILLS", "1")
-        p = subprocess.run(args, input=full, capture_output=True, text=True, timeout=self.a.ask_seconds, env=env)
+        cmd = shlex.split(self.a.claude)
+        args = cmd + base_args(cmd, model, "") + ["--output-format", "json", "--max-turns", "10"]
+        p = subprocess.run(args, input=full, capture_output=True, text=True, timeout=self.a.ask_seconds, env=claude_env())
         out = p.stdout.strip()
         if p.returncode != 0 and not out:
             raise RuntimeError(f"claude exited {p.returncode}: {p.stderr.strip()[:300]}")
@@ -377,7 +374,8 @@ def main() -> int:
     ap.add_argument("--token", default=os.environ.get("FABIO_BRIDGE_TOKEN", ""))
     ap.add_argument("--claude", default="claude", help="command that runs Claude Code")
     ap.add_argument("--start-runner", action="store_true", help="start Laya on every candle right away")
-    ap.add_argument("--model", default="", help="model for Laya's reads when started here (sonnet, opus ...)")
+    ap.add_argument("--model", default=os.environ.get("LAYA_MODEL", "sonnet"),
+                    help="model for Laya's reads when started here: sonnet (default, fastest), opus, or default")
     ap.add_argument("--skill-command", default="", help="e.g. /favio-orderflow-scalp to force-load the skill")
     ap.add_argument("--open", action="store_true", help="open the dashboard in the browser")
     ap.add_argument("--ask-seconds", type=float, default=240)

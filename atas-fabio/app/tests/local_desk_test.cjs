@@ -54,6 +54,8 @@ function raw(method, p, headers, body) {
     ok(await until(async () => (await page.textContent('#layaText')) === 'Laya: on duty', 8000), 'Start Laya starts the runner through the server');
     ok(await until(async () => /Laya is reading it/.test(await page.textContent('#console')), 30000), "Laya's console streams the runner's log");
     ok(await until(async () => (await page.$$('#tape li')).length > 0 && /away from zones|approaching|set-up|battle|wait/i.test(await page.textContent('#tape')), 40000), "candles arrive with Laya's reads");
+    ok(await until(async () => /read \d+\.\d s/.test(await page.textContent('#tape')), 30000), 'each read shows how many seconds after the close it came');
+    ok(await until(async () => /warm session is ready/.test(await page.textContent('#console')), 30000), 'Laya runs in a warm session (fast reads)');
 
     await page.click('#tape li');
     ok(await until(async () => (await page.$$('#footprint tr')).length > 2, 5000), 'footprint ladder of the selected candle shown');

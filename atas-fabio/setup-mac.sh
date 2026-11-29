@@ -69,7 +69,11 @@ else echo "skipped: needs .NET"; fi
 
 step "Claude Code (Laya)"
 if command -v claude >/dev/null 2>&1; then ok "claude found ($(claude --version 2>/dev/null | head -1))"
+  if claude --help 2>/dev/null | grep -q -- "--input-format"; then ok "Claude Code can keep Laya's session open (fast reads: about 1 s verdict, 3.5-5 s read)"
+  else todo "Claude Code is too old for fast reads (each candle would take 10-60 s): run  claude update"; fi
 else todo "Claude Code: install from https://code.claude.com/docs/en/setup, then run  claude  once to log in"; fi
+if python3 laya/tests/test_fast_reads.py >/tmp/fabio-setup-fastreads.log 2>&1; then ok "Laya's fast-read machinery works (tested with a stand-in for Claude)"
+else todo "fast-read test failed: see /tmp/fabio-setup-fastreads.log (send it to Claude)"; fi
 if [ -n "${ANTHROPIC_API_KEY:-}" ]; then todo "ANTHROPIC_API_KEY is set: Laya would bill that key instead of your plan (remove it from ~/.zshrc)"
 else ok "no ANTHROPIC_API_KEY (Laya uses your Claude plan)"; fi
 

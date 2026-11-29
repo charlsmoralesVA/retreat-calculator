@@ -7,7 +7,8 @@
 #   ./start-laya.sh --no-runner          dashboard only (start Laya from its button)
 #   ./start-laya.sh --no-open            do not open the browser (used by laya-service.sh)
 #   LAYA_KEEP_AWAKE=0 ./start-laya.sh    let the Mac sleep (Laya then misses candles while it sleeps)
-#   ./start-laya.sh --model sonnet       any desk_server.py option (--skill-command /favio-orderflow-scalp, --port ...)
+#   ./start-laya.sh --model opus         any desk_server.py option (--skill-command /favio-orderflow-scalp, --port ...)
+#                                        Laya uses Sonnet by default (verdict ~1 s, read ~3.5-5 s after each close)
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"

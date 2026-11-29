@@ -54,7 +54,7 @@ namespace FabioOrderflow.Core
         public int MaxCandles = 300;
         private Dictionary<string, object> _plan;
 
-        public int ApprovalTimeoutSeconds = 90;   // a candle review by Laya (claude -p) takes 10-60 s
+        public int ApprovalTimeoutSeconds = 90;   // Laya's warm session decides in about 2-5 s; a slow fallback read takes 10-60 s
         public string JournalPath;            // optional JSON-lines file
         public int MaxKept = 500;
 
@@ -307,6 +307,9 @@ namespace FabioOrderflow.Core
             lock (_lock)
             {
                 int i = _cards.FindIndex(x => x.Seq == c.Seq);
+                // the moment the candle closed for Laya: kept when the same candle is published again
+                if (c.PublishedUtc == default(DateTime))
+                    c.PublishedUtc = i >= 0 && _cards[i].PublishedUtc != default(DateTime) ? _cards[i].PublishedUtc : DateTime.UtcNow;
                 if (i >= 0) _cards[i] = c; else _cards.Add(c);
                 while (_cards.Count > MaxCandles) _cards.RemoveAt(0);
                 Monitor.PulseAll(_lock);
@@ -341,16 +344,31 @@ namespace FabioOrderflow.Core
             }
         }
 
-        /// <summary>Laya's read of one candle. Needs at least a "read" text; anything else she sends is kept as is.</summary>
+        /// <summary>Laya's read of one candle. Needs at least a "read" text; anything else she sends is kept as is.
+        /// A review with "provisional": true is her verdict while she is still writing the read; the full review replaces
+        /// it (and keeps the verdict's timing as verdict_latency_s), never the other way round.
+        /// latency_s = seconds from the candle's close on the bridge to this review.</summary>
         public bool ReviewCandle(int seq, Dictionary<string, object> review, DateTime nowUtc, out string error)
         {
             lock (_lock)
             {
-                if (!_cards.Any(c => c.Seq == seq)) { error = "unknown candle seq " + seq; return false; }
+                var card = _cards.FirstOrDefault(c => c.Seq == seq);
+                if (card == null) { error = "unknown candle seq " + seq; return false; }
                 if (review == null || !(review.ContainsKey("read") && review["read"] is string && ((string)review["read"]).Trim().Length > 0))
                 { error = "review needs a non-empty \"read\""; return false; }
+                bool provisional = IsTrue(review, "provisional");
+                Dictionary<string, object> prev;
+                bool hadPrev = _reviews.TryGetValue(seq, out prev);
+                if (provisional && hadPrev && !IsTrue(prev, "provisional")) { error = null; return true; }   // the full read is already in
                 review["seq"] = seq;
                 review["reviewed_utc"] = nowUtc;
+                if (card.PublishedUtc != default(DateTime))
+                {
+                    double secs = (nowUtc - card.PublishedUtc).TotalSeconds;
+                    if (secs >= 0 && secs < 86400) review["latency_s"] = Math.Round(secs, 1);
+                }
+                if (!provisional && hadPrev && IsTrue(prev, "provisional") && prev.ContainsKey("latency_s"))
+                    review["verdict_latency_s"] = prev["latency_s"];
                 _reviews[seq] = review;
                 foreach (var old in _reviews.Keys.Where(x => !_cards.Any(c => c.Seq == x)).ToList()) _reviews.Remove(old);
                 Log("candle_review", review, nowUtc);
@@ -358,6 +376,12 @@ namespace FabioOrderflow.Core
                 error = null;
                 return true;
             }
+        }
+
+        static bool IsTrue(Dictionary<string, object> d, string key)
+        {
+            object v;
+            return d != null && d.TryGetValue(key, out v) && v is bool && (bool)v;
         }
 
         public Dictionary<string, object> ReviewOf(int seq)

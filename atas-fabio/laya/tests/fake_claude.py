@@ -1,6 +1,86 @@
 #!/usr/bin/env python3
-"""Stand-in for `claude -p` in tests: reads the runner's prompt from stdin and answers like Laya would (JSON)."""
-import json, re, sys, os
+"""Stand-in for `claude -p` in tests: reads the runner's prompt from stdin and answers like Laya would (JSON).
+
+Also speaks the warm-session protocol (--input-format stream-json): one JSON line per message in, Claude Code's
+stream-json events out (init, text deltas, assistant, result).
+  FAKE_CLAUDE_DELAY   seconds between streamed chunks (default 0.02)
+  FAKE_CLAUDE_DIE_AFTER   exit after this many candle messages in a warm session (tests the fallback)
+  FAKE_CLAUDE_NO_SESSION=1   --help without the stream-json options (an old Claude Code)
+"""
+import json, re, sys, os, time
+
+HELP = """Usage: claude [options]
+  -p, --print  --output-format <format>  --model <model>  --allowedTools <tools...>  --permission-mode <mode>
+  --max-turns <n>  --effort <level>  --strict-mcp-config  --no-session-persistence"""
+if "--help" in sys.argv:
+    print(HELP + ("" if os.environ.get("FAKE_CLAUDE_NO_SESSION") else
+                  "\n  --input-format <format>  --verbose  --include-partial-messages"))
+    sys.exit(0)
+
+
+def candle_answer(prompt: str) -> dict:
+    seqs = json.loads(re.search(r"NEW_CANDLE_SEQS: (\[.*?\])", prompt).group(1))
+    ids = json.loads(re.search(r"PENDING_SETUP_IDS: (\[.*?\])", prompt).group(1))
+    data = json.loads(prompt.split("DATA:\n", 1)[1].split("\n\nReply with only", 1)[0])
+    reviews = []
+    for c in data["new"]:
+        ctx = c.get("context", {})
+        if c.get("engine_signal"):
+            reviews.append({"seq": c["seq"], "action": "alert_long", "phase": "setup_long", "confidence": 75, "model": "value-area fade",
+                            "read": f"Buyers won the body at {ctx.get('nearest_zone')} after sellers were absorbed.", "next": "hold above the zone"})
+        elif (ctx.get("distance_to_zone_ticks") or 99) < 8:
+            reviews.append({"seq": c["seq"], "action": "watch", "phase": "approaching_zone", "confidence": 40,
+                            "read": f"Price near {ctx.get('nearest_zone')}; watching who wins.", "next": "absorption at the zone"})
+        else:
+            reviews.append({"seq": c["seq"], "action": "wait", "phase": "away_from_zones", "confidence": 10,
+                            "read": "In the middle, no zone: nothing to do.", "next": ""})
+    decisions = [{"id": i, "approve": True, "reason": "Fake Laya: three pillars line up."} for i in ids]
+    return {"setup_decisions": decisions, "reviews": reviews}
+
+
+def note(entry: dict):
+    log = os.environ.get("FAKE_CLAUDE_LOG")
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+
+
+def out(m: dict):
+    sys.stdout.write(json.dumps(m) + "\n")
+    sys.stdout.flush()
+
+
+if "--input-format" in sys.argv and sys.argv[sys.argv.index("--input-format") + 1] == "stream-json":
+    delay = float(os.environ.get("FAKE_CLAUDE_DELAY", "0.02"))
+    die_after = int(os.environ.get("FAKE_CLAUDE_DIE_AFTER", "0") or 0)
+    candles, context = 0, 30000
+    out({"type": "system", "subtype": "init", "skills": ["favio-orderflow-scalp"], "slash_commands": ["favio-orderflow-scalp"]})
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        msg = json.loads(line)
+        text = "".join(b.get("text", "") for b in msg["message"]["content"] if isinstance(b, dict))
+        if "LIVE SESSION" in text:
+            reply = json.dumps({"ready": True, "skill": "favio-orderflow-scalp", "chapters_read": ["PLAYBOOK.md", "brain/04_models_and_entries.md"]})
+            note({"argv": sys.argv[1:], "mode": "warm-up", "chars": len(text), "has_instructions": "Fabio" in text})
+        else:
+            candles += 1
+            if die_after and candles > die_after:
+                sys.stderr.write("fake claude: session died\n")
+                sys.exit(3)
+            reply = json.dumps(candle_answer(text), separators=(",", ":"))
+            note({"argv": sys.argv[1:], "mode": "warm", "chars": len(text), "full": '"state":' in text,
+                  "changes": '"state_changes":' in text})
+        context += len(text) // 4 + len(reply) // 4
+        out({"type": "stream_event", "event": {"type": "message_start"}})
+        for i in range(0, len(reply), 16):
+            out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": reply[i:i + 16]}}})
+            time.sleep(delay)
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": reply}]}})
+        out({"type": "result", "subtype": "success", "is_error": False, "result": reply,
+             "usage": {"input_tokens": 5, "cache_read_input_tokens": context, "output_tokens": len(reply) // 4}})
+    sys.exit(0)
+
 prompt = sys.stdin.read()
 if "DESK_QUESTION:" in prompt:
     print(json.dumps({"type": "result", "subtype": "success", "result": "Fake Laya: sellers were absorbed at the zone; buyers won the body. Watch for a hold above it."}))
@@ -27,24 +107,5 @@ if "BACKTEST_SUMMARY:" in prompt:
               "live_filter": "reject set-ups in the middle of value", "next_step": "import real data"}
     print(json.dumps({"type": "result", "subtype": "success", "result": json.dumps(review)}))
     sys.exit(0)
-log = os.environ.get("FAKE_CLAUDE_LOG")
-if log:
-    with open(log, "a") as f:
-        f.write(json.dumps({"argv": sys.argv[1:], "chars": len(prompt), "has_instructions": "Fabio" in prompt}) + "\n")
-seqs = json.loads(re.search(r"NEW_CANDLE_SEQS: (\[.*?\])", prompt).group(1))
-ids = json.loads(re.search(r"PENDING_SETUP_IDS: (\[.*?\])", prompt).group(1))
-data = json.loads(prompt.split("DATA:\n", 1)[1].split("\n\nReply with only", 1)[0])
-reviews = []
-for c in data["new"]:
-    ctx = c.get("context", {})
-    if c.get("engine_signal"):
-        reviews.append({"seq": c["seq"], "phase": "setup_long", "action": "alert_long", "confidence": 75, "model": "value-area fade",
-                        "read": f"Buyers won the body at {ctx.get('nearest_zone')} after sellers were absorbed.", "next": "hold above the zone"})
-    elif (ctx.get("distance_to_zone_ticks") or 99) < 8:
-        reviews.append({"seq": c["seq"], "phase": "approaching_zone", "action": "watch", "confidence": 40,
-                        "read": f"Price near {ctx.get('nearest_zone')}; watching who wins.", "next": "absorption at the zone"})
-    else:
-        reviews.append({"seq": c["seq"], "phase": "away_from_zones", "action": "wait", "confidence": 10,
-                        "read": "In the middle, no zone: nothing to do.", "next": ""})
-decisions = [{"id": i, "approve": True, "reason": "Fake Laya: three pillars line up."} for i in ids]
-print(json.dumps({"type": "result", "subtype": "success", "result": json.dumps({"reviews": reviews, "setup_decisions": decisions})}))
+note({"argv": sys.argv[1:], "mode": "one-shot", "chars": len(prompt), "has_instructions": "Fabio" in prompt})
+print(json.dumps({"type": "result", "subtype": "success", "result": json.dumps(candle_answer(prompt))}))

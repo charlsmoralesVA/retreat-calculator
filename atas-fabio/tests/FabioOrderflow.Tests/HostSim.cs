@@ -419,6 +419,27 @@ namespace FabioOrderflow.Tests
                 T.Expect(c0.ContainsKey("laya_review") && (string)((Dictionary<string, object>)c0["laya_review"])["action"] == "alert_long", "the card now carries Laya's review");
                 var reviews = get("reviews?limit=5");
                 T.Eq(1, ((List<object>)reviews["reviews"]).Count, "GET /reviews lists it");
+                T.Expect(c0["published_utc"] is string && ((string)c0["published_utc"]).EndsWith("Z"), "the card says when it closed on the bridge (UTC)");
+                var r0 = (Dictionary<string, object>)c0["laya_review"];
+                T.Expect(r0.ContainsKey("latency_s") && Convert.ToDouble(r0["latency_s"]) >= 0, "the review records how many seconds after the close it came");
+
+                // fast reads: the verdict first (provisional), then the full read replaces it and keeps the verdict's timing
+                int pseq = sc.Confirm - 1;
+                Func<string, int> post = b2 => (int)http.PostAsync("candles/" + pseq + "/review", new System.Net.Http.StringContent(b2)).Result.StatusCode;
+                T.Eq(200, post("{\"read\": \"Laya is writing her read...\", \"phase\": \"battle_at_zone\", \"action\": \"watch\", \"provisional\": true}"), "a provisional verdict is accepted");
+                var pr = s.Bridge.ReviewOf(pseq);
+                T.Expect((bool)pr["provisional"] && pr.ContainsKey("latency_s"), "the provisional verdict is stored with its timing");
+                T.Eq(200, post("{\"read\": \"Sellers absorbed at VAL; no winner yet.\", \"phase\": \"battle_at_zone\", \"action\": \"watch\"}"), "the full read is accepted");
+                var fr = s.Bridge.ReviewOf(pseq);
+                T.Eq("Sellers absorbed at VAL; no winner yet.", (string)fr["read"], "the full read replaces the provisional verdict");
+                T.Expect(fr.ContainsKey("verdict_latency_s") && !fr.ContainsKey("provisional"), "the full read keeps the verdict's timing");
+                T.Eq(200, post("{\"read\": \"late provisional\", \"phase\": \"away_from_zones\", \"action\": \"wait\", \"provisional\": true}"), "a late provisional verdict is answered ok");
+                T.Eq("Sellers absorbed at VAL; no winner yet.", (string)s.Bridge.ReviewOf(pseq)["read"], "but never overwrites the full read");
+                var lastCard = s.Bridge.Candles(-1, 1000).Last();
+                var firstPublished = lastCard.PublishedUtc;
+                s.Bridge.PublishCandle(new CandleCard { Seq = lastCard.Seq, Time = lastCard.Time, Session = lastCard.Session });
+                T.Eq(firstPublished, s.Bridge.Candles(-1, 1000).Last().PublishedUtc, "re-publishing a candle keeps the time it first closed");
+                s.Bridge.PublishCandle(lastCard);
 
                 // the next tick of the strategy turns Laya's alert into an ATAS notification
                 Calc(s, sc.Candles.Count - 1);

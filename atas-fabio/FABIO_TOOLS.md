@@ -5,7 +5,8 @@ here; its `references/` files are missing). Source for ATAS plans: atas.net/pric
 the pricing page again when you start the trial, because plans change.
 
 **Real time, here, means:** the engine (inside ATAS) updates every level on every bar, and big prints as they trade.
-Laya reads **every closed candle** with the whole market map, about 10-60 s after the close. She does not read inside a
+Laya reads **every closed candle** with the whole market map: her verdict and any set-up decision about 1 s after
+the close, the full read about 3.5-5 s after (Sonnet; Opus about 1.5 s and 4.5-5.5 s). She does not read inside a
 forming candle; a Claude call per tick is not possible.
 
 ## 1. Gamma and delta

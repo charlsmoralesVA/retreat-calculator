@@ -22,8 +22,24 @@ so Laya can also draw her plan on the ATAS chart and review the day inside ATAS:
   checklist. The runner hands it to Laya with
   the previous candles and her own earlier reads, and she answers with a phase, an action, a confidence and a read.
 - **Waiting costs nothing.** The runner waits on the bridge locally; Claude is called only when a candle closes
-  (78 calls for a full 5-minute cash session). If she falls behind (Mac asleep, started late) she reads the latest
+  (78 reads for a full 5-minute cash session). If she falls behind (Mac asleep, started late) she reads the latest
   three and marks the older ones skipped.
+- **Fast reads (warm session).** Laya keeps one Claude Code session open (`laya_session.py`). Her skill and its
+  chapters are loaded once, before the open, so each candle costs only her answer. She writes her set-up decision and
+  her verdict (action, phase) first, and the runner sends them to the strategy and the dashboard while she is still
+  writing the read. Measured on the practice feed, low effort:
+
+  | Model | Verdict and set-up decision | Full read |
+  |---|---|---|
+  | Sonnet (default) | 0.8-1.4 s after the close | 3.5-4.9 s |
+  | Opus | 1.5-1.7 s | 4.3-5.7 s |
+  | Before (a fresh call per candle) | 10-60 s | 10-60 s |
+
+  A fresh session is warmed in the background every 24 candles, and at the start of each trading day; nothing waits for
+  it. If the session fails, that candle is read with a fresh call (10-60 s) and a new session is warmed. The log and the
+  tape show the timing of every read (`verdict 1.1 s · read 3.9 s`).
+  Options: `--model sonnet|opus|default`, `--effort low|medium|high` (low is fastest; higher thinks longer),
+  `--session-candles 24`, `--one-shot` (the old way).
 - **Code keeps the risk rules.** Stop on every trade, max losing trades and set-ups per session, the entry-slippage
   guard, flat at the end of the cash session. Laya can approve or veto a set-up; she cannot move a stop or lift a limit.
 - **The app is the cockpit, not the brain.** Artifacts may call Claude only on a click, so the app shows Laya's work and
@@ -104,9 +120,10 @@ what it shows, what it cannot show, and which changes within Fabio's method to t
 (`LAYA_BACKTEST_INSTRUCTIONS.md`). It is saved as `laya_review.md` next to the report. See `../BACKTEST_GUIDE.md`.
 
 ## What it costs and what it cannot do
-- **Claude usage:** one Claude Code call per closed candle, about 15 KB of context each; 78 a session on 5-minute bars.
-  A read takes roughly 10-60 s, so 1-minute bars are possible but leave little slack. "Ask Laya" adds one call per click.
-- **Timing:** set-up approvals wait up to 90 s; an approval that comes after price has run more than the slippage guard
+- **Claude usage:** one read per closed candle, 78 a session on 5-minute bars, in a warm session that is replaced
+  every 24 candles (each replacement loads the skill once more). A read takes about 1 s for the verdict and 3.5-5 s in
+  full, so 1-minute bars are possible. "Ask Laya" adds one call per click.
+- **Timing:** set-up approvals usually arrive about 1-2 s after the close and wait up to 90 s; an approval that comes after price has run more than the slippage guard
   (8 ticks) is skipped, never chased.
 - **Fidelity:** Laya follows the skill and the written instructions; the engine's rules cover what `SKILL.md` states.
   The skill's reference-file models (stacked profiles, momentum/reload models, IVB rules, gap model, pre-market

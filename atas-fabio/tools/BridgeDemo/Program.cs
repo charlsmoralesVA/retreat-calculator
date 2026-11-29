@@ -156,7 +156,9 @@ namespace FabioOrderflow.BridgeDemo
                         bridge.PublishCandle(c);
                         if (reviewTimeout <= 0 || c.Time.Date != practiceDay) continue;
                         var until = DateTime.UtcNow.AddSeconds(reviewTimeout);
-                        while (bridge.ReviewOf(c.Seq) == null && DateTime.UtcNow < until) Thread.Sleep(100);
+                        // wait for Laya's FULL read (her early verdict is marked provisional), as a live 5-minute candle would
+                        Func<bool> fullRead = () => { var r = bridge.ReviewOf(c.Seq); return r != null && !(r.ContainsKey("provisional") && r["provisional"] is bool && (bool)r["provisional"]); };
+                        while (!fullRead() && DateTime.UtcNow < until) Thread.Sleep(50);
                         var rv = bridge.ReviewOf(c.Seq);
                         Console.WriteLine(string.Format(inv, "{0:HH:mm} seq {1}  LAYA {2}", c.Time, c.Seq,
                             rv == null ? "(no read within " + reviewTimeout + " s)" : rv["phase"] + " / " + rv["action"] + " - " + rv["read"]));

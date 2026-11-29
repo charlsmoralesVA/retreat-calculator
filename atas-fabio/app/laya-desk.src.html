@@ -103,6 +103,8 @@ button:disabled { opacity: .5; cursor: default }
 .chip.engine { background: var(--accent-soft); color: var(--accent); border-color: var(--accent) }
 .chip.error, .chip.invalidated { color: var(--warn) }
 .read p { margin: 0; max-width: 70ch }
+.read p.writing { color: var(--muted); font-style: italic }
+.speed { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums }
 .read .next { font-size: 12px; color: var(--muted) }
 .zone { font-size: 12px; color: var(--muted) }
 @media (max-width: 620px) { .row { grid-template-columns: 54px minmax(0, 1fr) } .row .read { grid-column: 1 / -1 } }
@@ -166,7 +168,7 @@ button:disabled { opacity: .5; cursor: default }
       <label for="setSkill">Skill command (optional)<input id="setSkill" placeholder="/favio-orderflow-scalp"></label>
       <label for="setNotify">Mac notifications<select id="setNotify"><option value="all">Alerts, set-ups, decisions</option><option value="alerts">Laya's alerts only</option><option value="off">Off</option></select></label>
     </div>
-    <p class="note">Laya runs as <span class="mono">python3 laya/laya_runner.py</span> in your atas-fabio folder and uses Claude Code (your Claude plan) once per closed candle. She stops when this window closes.</p>
+    <p class="note">Laya runs as <span class="mono">python3 laya/laya_runner.py</span> in your atas-fabio folder and uses Claude Code (your Claude plan) once per closed candle, in a session kept open so her verdict lands about 1 s after the close and her full read 3.5-5 s after (Sonnet). She stops when this window closes.</p>
   </section>
 
   <div class="grid">
@@ -240,7 +242,7 @@ button:disabled { opacity: .5; cursor: default }
   var EX = JSON.parse($("example-data").textContent);
   var S = { mode: "starting", desktop: null, sample: null, state: null, candles: [], setups: [], plan: null, selected: null,
             proc: null, log: [], polling: false, lastAlertSeq: null, seenSetups: {}, seenDecided: {}, askCtl: null,
-            local: null, runAfter: 0 };
+            local: null, runAfter: 0, seenAt: {} };
 
   // ------------------------------------------------------------------ settings (per-Mac convenience)
   var FIELDS = ["setPort", "setToken", "setRepo", "setPython", "setModel", "setSkill", "setNotify"];
@@ -316,6 +318,8 @@ button:disabled { opacity: .5; cursor: default }
     Promise.all([curl("/state"), curl("/candles?after=-1&limit=40"), curl("/setups?status=all&limit=12"), curl("/plan")])
       .then(function (res) {
         S.state = res[0]; S.candles = res[1].candles || []; S.setups = res[2].setups || []; S.plan = res[3].plan || null;
+        var lastC = S.candles[S.candles.length - 1];
+        if (lastC && S.seenAt[lastC.seq] == null) S.seenAt[lastC.seq] = Date.now();
         setPill("bridgePill", "bridgeText", "on", "Bridge: connected");
         $("startBtn").disabled = false;
         notifyNew(); render(); updateTray();
@@ -325,7 +329,28 @@ button:disabled { opacity: .5; cursor: default }
         $("tapeMeta").textContent = "Start ATAS with the Fabio Orderflow Strategy on a chart (bridge " + (S.local ? S.local.bridge : "on port " + cfg().port) + ").";
         updateTray();
       })
-      .then(function () { S.polling = false; setTimeout(poll, 2500); });
+      .then(function () { S.polling = false; setTimeout(poll, pollDelay()); });
+  }
+
+  // Laya's verdict lands about 1 s after a candle closes, her full read about 3-5 s after: refresh fast around
+  // each close and while her read is coming in, at an easy pace the rest of the time.
+  function pollDelay() {
+    var c = S.candles, last = c[c.length - 1], now = Date.now();
+    if (!last) return 2500;
+    var r = last.laya_review, seen = S.seenAt[last.seq] || now;
+    if ((!r || r.provisional) && now - seen < 60000) return 500;
+    var tf = null;
+    for (var i = Math.max(1, c.length - 6); i < c.length; i++) {
+      var d = Date.parse(String(c[i].time).substr(0, 19) + "Z") - Date.parse(String(c[i - 1].time).substr(0, 19) + "Z");
+      if (d > 0 && (tf === null || d < tf)) tf = d;
+    }
+    var pub = last.published_utc ? Date.parse(last.published_utc) : NaN;
+    if (tf && !isNaN(pub)) {
+      var next = pub + tf;
+      if (now >= next - 1500 && now <= next + 12000) return 500;
+      if (now < next - 1500) return Math.max(500, Math.min(2500, next - 1500 - now));
+    }
+    return 2500;
   }
 
   // ------------------------------------------------------------------ notifications and menu bar
@@ -349,7 +374,7 @@ button:disabled { opacity: .5; cursor: default }
     S.candles.forEach(function (c) {
       var r = c.laya_review;
       if (c.seq > S.lastAlertSeq && r && /^alert/.test(r.action || "")) {
-        notify("Laya " + r.action.replace("_", " ") + " " + hhmm(c.time) + ": " + r.read, "alert");
+        notify("Laya " + r.action.replace("_", " ") + " " + hhmm(c.time) + ": " + (r.provisional ? "her read follows in a few seconds" : r.read), "alert");
       }
     });
     if (maxSeq > S.lastAlertSeq && S.candles.some(function (c) { return c.seq === maxSeq && c.laya_review; })) S.lastAlertSeq = maxSeq;
@@ -518,11 +543,16 @@ button:disabled { opacity: .5; cursor: default }
 
       var rd = el("div", "read");
       var chips = el("div", "chips");
-      if (r) { chips.appendChild(chip(r.phase || "", r.phase)); chips.appendChild(chip(r.action || "", r.action)); if (r.model && r.model !== "none") chips.appendChild(chip(r.model, "")); if (r.confidence != null) chips.appendChild(el("span", "muted mono", r.confidence + "%")); }
+      if (r) { chips.appendChild(chip(r.phase || "", r.phase)); chips.appendChild(chip(r.action || "", r.action)); if (r.model && r.model !== "none") chips.appendChild(chip(r.model, "")); if (r.confidence != null && !r.provisional) chips.appendChild(el("span", "muted mono", r.confidence + "%")); }
       else chips.appendChild(chip("not read yet", ""));
+      if (r && r.latency_s != null) {
+        var sp = r.provisional ? "verdict " + fmt(r.latency_s, 1) + " s"
+          : (r.verdict_latency_s != null ? "verdict " + fmt(r.verdict_latency_s, 1) + " s · " : "") + "read " + fmt(r.latency_s, 1) + " s";
+        var spEl = el("span", "speed", sp); spEl.title = "seconds after the candle closed"; chips.appendChild(spEl);
+      }
       if (c.engine_signal) chips.appendChild(chip("engine set-up", "engine"));
       rd.appendChild(chips);
-      if (r) { rd.appendChild(el("p", null, r.read)); if (r.next) rd.appendChild(el("span", "next", "Next: " + r.next)); }
+      if (r) { rd.appendChild(el("p", r.provisional ? "writing" : null, r.read)); if (r.next) rd.appendChild(el("span", "next", "Next: " + r.next)); }
       rd.appendChild(el("span", "zone", (ctx.nearest_zone ? ctx.nearest_zone + " " + fmt(ctx.nearest_zone_price) + " · " + fmt(ctx.distance_to_zone_ticks, 0) + " ticks" : "no trade zone") + (ctx.approach ? " · approach " + ctx.approach.toLowerCase() : "")));
       var lq = c.liquidity;
       if (lq) {

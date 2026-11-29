@@ -14,6 +14,7 @@ namespace FabioOrderflow.Core
     {
         public int Seq;                      // chart bar index (monotonic)
         public DateTime Time;                // bar open, exchange time
+        public DateTime PublishedUtc;        // when the bridge got the closed candle (set by LayaBridge.PublishCandle)
         public DateTime Session;
         public decimal Open, High, Low, Close, Volume, Delta;
         public decimal DeltaVsAvg, RangeVsAvg, VolumeVsAvg;   // 1.0 = typical recent bar
@@ -44,6 +45,7 @@ namespace FabioOrderflow.Core
             var d = new Dictionary<string, object>
             {
                 { "seq", Seq }, { "time", Time }, { "session", Session.ToString("yyyy-MM-dd") },
+                { "published_utc", PublishedUtc == default(DateTime) ? null : (object)PublishedUtc },
                 { "bar", new Dictionary<string, object> {
                     { "open", Open }, { "high", High }, { "low", Low }, { "close", Close }, { "volume", Volume }, { "delta", Delta },
                     { "delta_vs_avg", R(DeltaVsAvg) }, { "range_vs_avg", R(RangeVsAvg) }, { "volume_vs_avg", R(VolumeVsAvg) },

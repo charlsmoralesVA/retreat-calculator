@@ -251,7 +251,7 @@ strategy, bridge, Laya's per-candle reads and plan, the desk).
 | Desk shows only example data | You opened it in a browser: open the installed app. Allow "full access" in its Permissions. |
 | Start Laya stops at once | Settings -> folder must contain `laya/laya_runner.py` (default `~/retreat-calculator/atas-fabio`). |
 | Laya's reads say "could not review" | Run `claude -p "hello"` in Terminal: log in again if needed; unset ANTHROPIC_API_KEY. |
-| Reads arrive late | Normal read time is 10-60 s. Choose "Sonnet" in Settings; keep 5-minute candles. |
+| Reads arrive late | Normal: verdict about 1 s, full read 3.5-5 s after the close (the tape shows each read's time). If the log says "fresh call" on every candle, update Claude Code: `claude update`. Choose "Sonnet" in Settings. |
 | Set-up approved but not traded | Price moved more than 8 ticks before approval (safety guard), or Trading is OFF. |
 | No notifications | Desk app -> Permissions -> notifications on; macOS -> Notifications -> allow it. |
 

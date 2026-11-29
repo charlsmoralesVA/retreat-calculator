@@ -8,7 +8,7 @@ Everything below is installed by `bootstrap-mac.sh` and tested (`dotnet run --pr
 |---|---|
 | **Fabio Orderflow Strategy** (inside ATAS) | Runs the Fabio engine on every bar and publishes each closed candle to Laya over a local bridge (port 8766); trades only set-ups Laya approves, with the stop, the loss limits and flat at 16:00; Trading OFF by default |
 | **Fabio Orderflow Monitor** (inside ATAS) | The same engine on the chart: levels, set-ups and trades over all loaded history, history statistics, export for backtests |
-| **Laya** (`laya/laya_runner.py`) | Reads every closed candle with the Fabio skill (Claude Code, your plan), builds the plan at 09:00 New York, approves or rejects every set-up |
+| **Laya** (`laya/laya_runner.py`) | Reads every closed candle with the Fabio skill (Claude Code, your plan) in a warm session: verdict and set-up decision about 1 s after the close, full read about 3.5-5 s; builds the plan at 09:00 New York, approves or rejects every set-up |
 | **Dashboard** (`./start-laya.sh` -> http://localhost:8770) | The tape with Laya's reads, chart, plan, market map, footprint, set-ups with Approve / Reject, Ask Laya, gamma levels, Backtests |
 | **Backtests** (`./backtest.sh`, `./backtest-atas.sh`) | Each of Fabio's models alone and together, sweeps, in- and out-of-sample, Laya's review |
 
@@ -46,10 +46,11 @@ Before 09:00 New York: ATAS X with the chart, indicator and strategy; `./start-l
 Days 1-5 Trading OFF (watch); days 6-14 Trading ON on the demo account; live only after the trial, small size.
 
 ## 5. Honest limits
-- Laya reads each candle when it **closes** (10-60 s later), not inside a forming candle.
+- Laya reads each candle when it **closes**: verdict about 1 s later, full read 3.5-5 s (Sonnet, measured on the
+  practice feed). Not inside a forming candle. If the log says "fresh call" on every candle, run `claude update`.
 - The engine's automatic set-ups cover the core model (value-area zones + battle of orders) and a provisional IVB.
   The skill's other models are added on the Mac from `brain/04` (`MODELS_GUIDE.md`); Laya already uses them in her reads.
 - Gamma and the order book are context, not Fabio's rules. The thresholds are starting values to tune with the backtests.
 - Claude usage: about 78 reads per 5-minute session; at your plan's limit her reads fail and pending set-ups are not
-  traded (safe). `./start-laya.sh --model sonnet` stretches it.
+  traded (safe). She uses Sonnet by default (fastest); `./start-laya.sh --model opus` is deeper and about 1 s slower.
 - Not yet compiled against your ATAS X or run on live data: step 3.2 does the compile. Not financial advice.

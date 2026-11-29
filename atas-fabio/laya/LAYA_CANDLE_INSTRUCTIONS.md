@@ -21,6 +21,8 @@ Each call gives you JSON:
   `composition_3_month`, `bias`, `zones`, `gap`.
 - `recent`: the previous candles with your earlier reads; `new`: the candle(s) to review now;
   `pending_setups`: engine set-ups waiting for your approve / reject.
+- In a live session (see the end of this message) later candles carry `state_changes` (only the fields that changed)
+  instead of the whole `state`, and no `recent`: you already have them in this conversation.
 
 ## Read each new candle in this order
 1. **Context.** Bias and the long-term auction (`vs_3_month_value`), location vs prior value and vs today's developing
@@ -56,20 +58,22 @@ Approve only if your own reading agrees on all three pillars and the plan does n
 in one sentence, evidence first. The strategy enforces the stop, target, loss limits and session-end flatten; you can
 only approve or veto.
 
-## Reply with ONLY this JSON
+## Reply with ONLY this JSON, keys in this order
 ```json
 {
-  "reviews": [
-    {"seq": 1234, "phase": "battle_at_zone", "action": "watch", "confidence": 55, "model": "value-area fade",
-     "read": "1-2 sentences: who is in control and why (effort vs result, footprint, location, value, VWAP, CVD).",
-     "next": "what would confirm or invalidate (prices)"}
-  ],
   "setup_decisions": [
     {"id": "20260308-153501-1", "approve": false, "reason": "one sentence, evidence first"}
+  ],
+  "reviews": [
+    {"seq": 1234, "action": "watch", "phase": "battle_at_zone", "confidence": 55, "model": "value-area fade",
+     "read": "at most 30 words: who is in control and why (effort vs result, footprint, location, value, VWAP, CVD).",
+     "next": "at most 12 words: what would confirm or invalidate (prices)"}
   ]
 }
 ```
 One review per new candle (same `seq` values you were given). `setup_decisions` empty if none are pending.
+Write the keys in this order and keep it short: your decisions and your verdict (action, phase) are sent to the trader
+and the strategy while you are still writing the read, so decide first, then explain.
 This is decision support, not financial advice.
 
 ## The order book (`liquidity`, live only)
