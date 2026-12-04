@@ -107,6 +107,12 @@ def dom_sides(ticker):
     return list(getattr(ticker, "domBids", []) or []), list(getattr(ticker, "domAsks", []) or [])
 
 
+def unreported(tk) -> bool:
+    """IB flags prints that are not part of the exchange's tape (for example some off-book trades): leave them out."""
+    attr = getattr(tk, "tickAttribLast", None)
+    return bool(getattr(attr, "unreported", False))
+
+
 def replay(ib, contracts, start_s: float, cut_s: float, max_pages: int):
     """Trades from start_s up to (not including) cut_s, oldest first, paging backwards 1000 at a time (IB's limit)."""
     out = []
@@ -132,7 +138,7 @@ def replay(ib, contracts, start_s: float, cut_s: float, max_pages: int):
                 break
             ib.sleep(0.25)                              # gentle with IB's pacing limits
         out += [(t.time.timestamp(), t.price, t.size, c.localSymbol) for t in got
-                if start_s <= t.time.timestamp() < cut_s and t.price > 0 and t.size > 0]
+                if start_s <= t.time.timestamp() < cut_s and t.price > 0 and t.size > 0 and not unreported(t)]
     out.sort(key=lambda x: x[0])
     return out
 
@@ -188,7 +194,7 @@ def run(a) -> int:
             for tk in getattr(t, "tickByTicks", None) or []:
                 if hasattr(tk, "bidPrice"):
                     cls.quote(sym, tk.bidPrice, tk.askPrice, now)
-                elif hasattr(tk, "price") and tk.price and tk.size:
+                elif hasattr(tk, "price") and tk.price and tk.size and not unreported(tk):
                     ev = {"e": "trade", "ts": stamp_ns(tk.time, now), "px": tk.price, "sz": tk.size,
                           "side": cls.side(sym, tk.price, now), "sym": sym}
                     if buffering["on"]:

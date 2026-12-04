@@ -20,6 +20,7 @@ namespace FabioOrderflow.Core
         public decimal DeltaVsAvg, RangeVsAvg, VolumeVsAvg;   // 1.0 = typical recent bar
         public decimal BodyFraction, ClosePosition;           // close position: 0 = at the low, 1 = at the high
         public int BigBuys = -1, BigSells = -1;
+        public bool HasFlow = true;
         // footprint
         public decimal BarPoc, MaxAskPrice, MaxAskVolume, MaxBidPrice, MaxBidVolume;
         public decimal BidShareAtLow, AskShareAtHigh;         // share of the bar's selling printed in the bottom rows / buying in the top rows
@@ -70,6 +71,7 @@ namespace FabioOrderflow.Core
                     { "approach", ApproachState }, { "approach_efficiency", R(ApproachEfficiency) } } },
                 { "engine_signal", EngineSignal }
             };
+            if (!HasFlow) d["order_flow"] = "none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced)";
             if (withChecklist && Checklist != null)
                 d["engine_checklist"] = new Dictionary<string, object>
                 {

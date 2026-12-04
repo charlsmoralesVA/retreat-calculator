@@ -9,7 +9,8 @@ the prior sessions' value areas and the 3-month composition from day one.
   options: --product ES --port 4001 --client-id 32 --out data/ES.ib.bars.gz --pace 10.5
 
 What this history is: IB gives 1-minute bars (open, high, low, close, volume), not every trade, so each minute's volume
-is spread evenly over its range, and delta is not known (0). The profiles (POC, VAH, VAL, composition) come out close
+is spread evenly over its range, delta is not known (0) and big trades are not known (-1): the engine leaves these
+bars out of its "normal delta" baseline. The profiles (POC, VAH, VAL, composition) come out close
 to the real ones; the footprint and delta of past candles do not exist. Candles recorded live by fabio-live
 (data/live/ES.live.bars) have the real footprint and delta and take precedence.
 Rolls: the front month is the nearest contract until 8 days before its expiry; the roll spread is measured from both
@@ -123,7 +124,7 @@ def five_minute(rows, sym: str, tick: Decimal, now_utc: float):
         for i in range(int((last - first) / tick) + 1):
             vol = w["lv"].get(first + tick * i, 0.0)
             cells.append(f"{D(round(vol / 2, 2))}:{D(round(vol / 2, 2))}" if vol > 0 else "")
-        out.append(f"B,{ws:%Y-%m-%dT%H:%M:%S},{sym},{D(w['o'])},{D(w['h'])},{D(w['l'])},{D(w['c'])},{D(round(w['v'], 2))},0,0,0"
+        out.append(f"B,{ws:%Y-%m-%dT%H:%M:%S},{sym},{D(w['o'])},{D(w['h'])},{D(w['l'])},{D(w['c'])},{D(round(w['v'], 2))},0,-1,-1"
                    f"|{D(first)}|{','.join(cells)}")
     return out
 

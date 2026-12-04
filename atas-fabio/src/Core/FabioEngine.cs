@@ -350,7 +350,8 @@ namespace FabioOrderflow.Core
                 BigBuys = b.BigBuys, BigSells = b.BigSells, Checklist = best
             };
             var stats = BarStats.Rolling(_rth, k, _p.StatsWindow);
-            if (stats.AvgAbsDelta > 0) c.DeltaVsAvg = b.Delta / stats.AvgAbsDelta;
+            c.HasFlow = b.HasFlow;
+            if (stats.AvgAbsDelta > 0 && stats.DeltaCount >= _p.MinStatsBars && b.HasFlow) c.DeltaVsAvg = b.Delta / stats.AvgAbsDelta;
             if (stats.AvgRange > 0) c.RangeVsAvg = b.Range / stats.AvgRange;
             if (stats.AvgVolume > 0) c.VolumeVsAvg = b.Volume / stats.AvgVolume;
             decimal range = Math.Max(b.Range, _p.TickSize);

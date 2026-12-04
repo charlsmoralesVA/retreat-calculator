@@ -42,6 +42,11 @@ namespace FabioOrderflow.Core
         public int BigBuys = -1, BigSells = -1;
         public decimal Range { get { return High - Low; } }
         public decimal Body { get { return Math.Abs(Close - Open); } }
+        /// <summary>
+        /// False for bars without trade-by-trade data (for example IB 1-minute history: delta 0 and no big-trade counts).
+        /// Such bars must not set the "normal delta" baseline, or every live bar after them would look like huge effort.
+        /// </summary>
+        public bool HasFlow { get { return !(Delta == 0 && BigBuys < 0 && BigSells < 0); } }
     }
 
     public sealed class Zone

@@ -190,7 +190,7 @@ namespace FabioOrderflow.LiveFeed
                 else
                 {
                     File.WriteAllText(_cachePath, BarFile.HeaderText(new BarFileHeader
-                    { Instrument = _instrument, TickSize = _p.TickSize, Minutes = _minutes, TimeZone = _zone.Id, Source = "databento-live" }));
+                    { Instrument = _instrument, TickSize = _p.TickSize, Minutes = _minutes, TimeZone = _zone.Id, Source = _source }));
                 }
                 // history fills what the live cache does not hold: before it, and after it (e.g. a day the Mac was off)
                 DateTime firstCache = cache.Count > 0 ? cache[0].Bar.Time : DateTime.MaxValue;

@@ -14,6 +14,23 @@ namespace FabioOrderflow.Tests
             TestOpenTrade();
             TestJsonAndBridge();
             TestMarketMap();
+            TestNoFlowBaseline();
+        }
+
+        static void TestNoFlowBaseline()
+        {
+            // 1-minute history bars (delta 0, big trades unknown) must not set the "normal delta" baseline
+            var bars = new List<Bar>();
+            for (int i = 0; i < 20; i++) bars.Add(new Bar { Time = new DateTime(2026, 12, 3, 9, 30, 0).AddMinutes(5 * i), Open = 100, High = 101, Low = 99, Close = 100, Volume = 1000, Delta = 0 });
+            T.Eq(false, bars[0].HasFlow, "history bar without trade data: no order flow");
+            var s = BarStats.Rolling(bars, 20, 20);
+            T.Eq(0, s.DeltaCount, "no-flow bars are left out of the delta baseline");
+            T.Eq(20, s.Count, "but they still count for range and volume");
+            for (int i = 0; i < 6; i++) bars.Add(new Bar { Time = new DateTime(2026, 12, 4, 9, 30, 0).AddMinutes(5 * i), Open = 100, High = 101, Low = 99, Close = 100, Volume = 1000, Delta = 200, BigBuys = 0, BigSells = 0 });
+            s = BarStats.Rolling(bars, 26, 20);
+            T.Eq(6, s.DeltaCount, "live bars with trade data form the baseline");
+            T.Eq(200m, s.AvgAbsDelta, "average |delta| over the live bars only (not diluted by history zeros)");
+            T.Eq(true, new Bar { Delta = 0, BigBuys = 0, BigSells = 0 }.HasFlow, "a live bar with zero delta still has order flow");
         }
 
         static void TestMarketMap()

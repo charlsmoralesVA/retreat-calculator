@@ -144,6 +144,9 @@ def main() -> int:
     ok(live_c and any(c["bar"].get("delta") not in (0, None) for c in live_c[-3:]), "the live candles have footprint and delta")
     ok(any(any(w["size"] >= 900 for w in (c.get("liquidity") or {}).get("bid_walls", [])) for c in candles),
        "the resting 900-lot bid wall is in the candle's book walls")
+    dva = [abs(c["bar"].get("delta_vs_avg") or 0) for c in live_c]
+    ok(dva and max(dva) < 15, f"delta vs average stays sane after the delta-less IB history (max {max(dva) if dva else 0:.1f}x)")
+    ok(all("order_flow" not in c for c in live_c), "live candles are not marked as missing order flow")
     rtext = (tmp / "runner.log").read_text()
     ok("after the close" in rtext and reviews, f"Laya read the candles as they closed ({len(reviews)} reviewed)")
     print("PASS" if fails == 0 else f"{fails} FAILED", f"(logs in {tmp})")

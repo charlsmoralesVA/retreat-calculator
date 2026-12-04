@@ -7,6 +7,8 @@ namespace FabioOrderflow.Core
     {
         public decimal AvgAbsDelta, AvgRange, AvgVolume;
         public int Count;
+        /// <summary>Bars in the window with real order flow; AvgAbsDelta is averaged over these only.</summary>
+        public int DeltaCount;
 
         /// <summary>Averages over the bars BEFORE endExclusive (so the bar being judged never judges itself).</summary>
         public static BarStats Rolling(IReadOnlyList<Bar> bars, int endExclusive, int window)
@@ -15,12 +17,13 @@ namespace FabioOrderflow.Core
             int start = Math.Max(0, endExclusive - window);
             for (int k = start; k < endExclusive; k++)
             {
-                s.AvgAbsDelta += Math.Abs(bars[k].Delta);
+                if (bars[k].HasFlow) { s.AvgAbsDelta += Math.Abs(bars[k].Delta); s.DeltaCount++; }
                 s.AvgRange += bars[k].Range;
                 s.AvgVolume += bars[k].Volume;
                 s.Count++;
             }
-            if (s.Count > 0) { s.AvgAbsDelta /= s.Count; s.AvgRange /= s.Count; s.AvgVolume /= s.Count; }
+            if (s.Count > 0) { s.AvgRange /= s.Count; s.AvgVolume /= s.Count; }
+            if (s.DeltaCount > 0) s.AvgAbsDelta /= s.DeltaCount;
             return s;
         }
     }
@@ -96,9 +99,10 @@ namespace FabioOrderflow.Core
         {
             var r = new ApproachResult();
             int n = Math.Min(p.ApproachBars, endExclusive - minIndex);
-            if (n < 2 || s.Count < p.MinStatsBars || s.AvgRange <= 0 || s.AvgAbsDelta <= 0) return r;
+            if (n < 2 || s.DeltaCount < p.MinStatsBars || s.AvgRange <= 0 || s.AvgAbsDelta <= 0) return r;
 
             int start = endExclusive - n;
+            for (int k = start; k < endExclusive; k++) if (!bars[k].HasFlow) return r;   // no delta on the approach: cannot judge effort
             decimal startOpen = bars[start].Open, progress, netDelta = 0;
             if (side == Side.Long)
             {

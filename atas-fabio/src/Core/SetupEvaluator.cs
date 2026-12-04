@@ -27,7 +27,7 @@ namespace FabioOrderflow.Core
             var bar = bars[i];
             // baseline = normal activity BEFORE the set-up began (approach + absorption + confirmation bars are excluded)
             var stats = BarStats.Rolling(bars, Math.Max(0, i - p.MaxConfirmBars - p.ApproachBars), p.StatsWindow);
-            bool statsOk = stats.Count >= p.MinStatsBars && stats.AvgAbsDelta > 0 && stats.AvgRange > 0;
+            bool statsOk = stats.DeltaCount >= p.MinStatsBars && stats.AvgAbsDelta > 0 && stats.AvgRange > 0;
             decimal tol = p.ZoneToleranceTicks * p.TickSize;
             int first = Math.Max(minIndex, i - p.MaxConfirmBars);   // never look back across the session boundary
 
