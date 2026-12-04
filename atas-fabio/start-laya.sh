@@ -21,6 +21,7 @@
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
+PY="${LAYA_VENV:-$HOME/laya-venv}/bin/python"; [ -x "$PY" ] || PY=python3   # the live feeds run in ~/laya-venv (setup-ib.sh / setup-databento.sh)
 command -v claude >/dev/null 2>&1 || { echo "Claude Code not found: run bootstrap-mac.sh, then 'claude' once to sign in"; exit 1; }
 OPEN=(--open); RUNNER=(--start-runner); PRACTICE=0; DATABENTO=0; IB=0; PASS=()
 for a in "$@"; do
@@ -47,9 +48,9 @@ if [ $DATABENTO = 1 ] || [ $IB = 1 ]; then
   curl -s -m 2 http://localhost:8766/health >/dev/null 2>&1 && { echo "Something already answers on port 8766 (ATAS's strategy?): stop it first."; exit 1; }
   command -v dotnet >/dev/null 2>&1 || { echo ".NET SDK not found: run ./setup-mac.sh"; exit 1; }
   if [ $IB = 1 ]; then
-    python3 -c "import ib_async" 2>/dev/null || { echo "The IB client is missing: run ./setup-ib.sh"; exit 1; }
+    "$PY" -c "import ib_async" 2>/dev/null || { echo "The IB client is missing: run ./setup-ib.sh"; exit 1; }
   else
-    python3 -c "import databento" 2>/dev/null || { echo "Databento's client is missing: run ./setup-databento.sh"; exit 1; }
+    "$PY" -c "import databento" 2>/dev/null || { echo "Databento's client is missing: run ./setup-databento.sh"; exit 1; }
   fi
   LIVE="$ROOT/out/live/fabio-live.dll"
   if [ ! -f "$LIVE" ] || [ -n "$(find "$ROOT/src/Core" "$ROOT/tools/LiveFeed" -name '*.cs' -newer "$LIVE" 2>/dev/null | head -1)" ]; then
@@ -61,17 +62,17 @@ if [ $DATABENTO = 1 ] || [ $IB = 1 ]; then
   if [ $IB = 1 ]; then
     IBPORT="${LAYA_IB_PORT:-4001}"
     echo "updating the history from IB (1-minute bars; the first run takes ~12 min, later runs seconds; log: /tmp/fabio-ib-history.log) ..."
-    python3 -u "$ROOT/laya/ib_history.py" --product "$PRODUCT" --port "$IBPORT" --days "${LAYA_IB_HISTORY_DAYS:-66}" >>/tmp/fabio-ib-history.log 2>&1 \
+    "$PY" -u "$ROOT/laya/ib_history.py" --product "$PRODUCT" --port "$IBPORT" --days "${LAYA_IB_HISTORY_DAYS:-66}" >>/tmp/fabio-ib-history.log 2>&1 \
       && tail -1 /tmp/fabio-ib-history.log || echo "  history update failed (see /tmp/fabio-ib-history.log); starting with what is there"
     HF="${LAYA_HISTORY:-data/$PRODUCT.bars.gz}"; [ -f "$HF" ] || HF="data/$PRODUCT.ib.bars.gz"
     HIST=(); [ -f "$HF" ] && HIST=(--history "$HF")
     echo "starting the Interactive Brokers live feed for $PRODUCT on port $IBPORT (log: /tmp/fabio-live.log) ..."
     dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${LAYA_ENGINE_SETTINGS:+--settings "$LAYA_ENGINE_SETTINGS"} ${HIST[@]+"${HIST[@]}"} --source "Interactive Brokers (tick-by-tick + 10-level book)" \
-      -- python3 "$ROOT/laya/ib_live.py" --product "$PRODUCT" --port "$IBPORT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
+      -- "$PY" "$ROOT/laya/ib_live.py" --product "$PRODUCT" --port "$IBPORT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
   else
     HIST=(); HF="${LAYA_HISTORY:-data/$PRODUCT.bars.gz}"; [ -f "$HF" ] && HIST=(--history "$HF")
     echo "starting the Databento live feed for $PRODUCT (log: /tmp/fabio-live.log) ..."
-    dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${LAYA_ENGINE_SETTINGS:+--settings "$LAYA_ENGINE_SETTINGS"} ${HIST[@]+"${HIST[@]}"} -- python3 "$ROOT/laya/databento_live.py" --product "$PRODUCT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
+    dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${LAYA_ENGINE_SETTINGS:+--settings "$LAYA_ENGINE_SETTINGS"} ${HIST[@]+"${HIST[@]}"} -- "$PY" "$ROOT/laya/databento_live.py" --product "$PRODUCT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
   fi
   FEED=$!
   GAMMA=""

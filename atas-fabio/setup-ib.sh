@@ -10,12 +10,16 @@ cd "$ROOT" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
 PORT="${LAYA_IB_PORT:-4001}"
 PRODUCT="${LAYA_PRODUCT:-ES}"
+# Python for the live feeds: ~/laya-venv (made by bootstrap-mac.sh, or here). Homebrew's own Python refuses pip installs.
+VENV="${LAYA_VENV:-$HOME/laya-venv}"
+[ -x "$VENV/bin/python" ] || python3 -m venv "$VENV" >/dev/null 2>&1
+PY="$VENV/bin/python"; [ -x "$PY" ] || PY=python3
 ok() { echo "  ok    $*"; }
 todo() { echo "  TODO  $*"; }
 
 echo "1. The IB client for Python (ib_async)"
-if python3 -m pip install --user -q -U ib_async >/tmp/fabio-ib-pip.log 2>&1 || python3 -m pip install -q -U ib_async >>/tmp/fabio-ib-pip.log 2>&1; then
-  ok "ib_async $(python3 -c 'import ib_async; print(ib_async.__version__)' 2>/dev/null)"
+if "$PY" -m pip install -q -U ib_async >/tmp/fabio-ib-pip.log 2>&1; then
+  ok "ib_async $("$PY" -c 'import ib_async; print(ib_async.__version__)' 2>/dev/null) (in $VENV)"
 else todo "pip install failed: see /tmp/fabio-ib-pip.log"; fi
 
 echo "2. Building fabio-live (the engine on the live feed)"
@@ -41,7 +45,7 @@ EOF
 
 echo "4. Testing the connection and the live data ($PRODUCT, 15 s)"
 if (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null; then
-  python3 laya/ib_live.py --check --port "$PORT" --product "$PRODUCT" && ok "IB live data works" || todo "fix the message above, then run ./setup-ib.sh again"
+  "$PY" laya/ib_live.py --check --port "$PORT" --product "$PRODUCT" && ok "IB live data works" || todo "fix the message above, then run ./setup-ib.sh again"
 else
   todo "nothing listens on 127.0.0.1:$PORT: start IB Gateway, log in, then run ./setup-ib.sh again"
 fi
@@ -49,7 +53,7 @@ fi
 echo "5. History for the bias (prior sessions and the 3-month value area, from IB 1-minute bars)"
 if (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null; then
   echo "   The first download takes about 12 minutes (IB limits history requests); later runs take seconds."
-  python3 -u laya/ib_history.py --product "$PRODUCT" --port "$PORT" && ok "data/$PRODUCT.ib.bars.gz" || todo "history download failed (start-laya.sh --ib retries it)"
+  "$PY" -u laya/ib_history.py --product "$PRODUCT" --port "$PORT" && ok "data/$PRODUCT.ib.bars.gz" || todo "history download failed (start-laya.sh --ib retries it)"
 else todo "skipped: IB Gateway is not running (start-laya.sh --ib downloads it)"; fi
 
 echo "6. Gamma levels from FlashAlpha (optional; SPX / SPY levels need a paid plan; Enter to skip)"
@@ -58,7 +62,7 @@ if command -v security >/dev/null 2>&1; then
   read -r -s -p "   Paste your FlashAlpha API key (hidden; Enter to skip or keep the current one): " key; echo
   if [ -n "$key" ]; then
     security add-generic-password -U -s laya-flashalpha -a "$USER" -w "$key" >/dev/null 2>&1 && ok "saved in the Keychain (item \"laya-flashalpha\")" || todo "could not save to the Keychain"
-    python3 laya/gamma_feed.py --check || true
+    "$PY" laya/gamma_feed.py --check || true
   fi
   unset key
 else echo "   (not a Mac: set FLASHALPHA_API_KEY instead)"; fi

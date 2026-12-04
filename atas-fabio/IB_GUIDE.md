@@ -30,7 +30,7 @@ IB 1-minute bars (history, 3 months) --> laya/ib_history.py --> data/ES.ib.bars.
 4. In Terminal:
    ```bash
    cd ~/fabio-orderflow/atas-fabio
-   ./setup-ib.sh            # installs ib_async, builds fabio-live, tests the data, downloads 3 months of history
+   ./setup-ib.sh            # installs ib_async (into ~/laya-venv), builds fabio-live, tests the data, downloads 3 months of history
    ./start-laya.sh --ib     # Laya + dashboard on live IB data   (always on: ./laya-service.sh start --ib)
    ```
 
@@ -116,7 +116,7 @@ trade.
 ## Checks
 
 ```bash
-python3 laya/ib_live.py --check           # IB Gateway, the contract, trades, quotes and depth for 15 s
+~/laya-venv/bin/python laya/ib_live.py --check   # IB Gateway, the contract, trades, quotes and depth for 15 s
 python3 laya/tests/test_ib_feeder.py      # the feeder against a simulated IB (classifier, replay, book, failures)
 python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /live heatmap, Laya reads (~2 min)
 ```

@@ -8,13 +8,17 @@ set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
+# Python for the live feeds: ~/laya-venv (made by bootstrap-mac.sh, or here). Homebrew's own Python refuses pip installs.
+VENV="${LAYA_VENV:-$HOME/laya-venv}"
+[ -x "$VENV/bin/python" ] || python3 -m venv "$VENV" >/dev/null 2>&1
+PY="$VENV/bin/python"; [ -x "$PY" ] || PY=python3
 ok() { echo "  ok    $*"; }
 todo() { echo "  TODO  $*"; }
 [ "$(uname)" = "Darwin" ] || echo "(not a Mac: keys are read from DATABENTO_API_KEY / FLASHALPHA_API_KEY instead of the Keychain)"
 
 echo "1. Databento's Python client"
-if python3 -m pip install --user -q -U databento >/tmp/fabio-databento-pip.log 2>&1 || python3 -m pip install -q -U databento >>/tmp/fabio-databento-pip.log 2>&1; then
-  ok "databento $(python3 -c 'import databento; print(databento.__version__)' 2>/dev/null)"
+if "$PY" -m pip install -q -U databento >/tmp/fabio-databento-pip.log 2>&1; then
+  ok "databento $("$PY" -c 'import databento; print(databento.__version__)' 2>/dev/null) (in $VENV)"
 else todo "pip install failed: see /tmp/fabio-databento-pip.log"; fi
 
 store() {   # store <keychain item> <label>
@@ -35,12 +39,12 @@ if dotnet build tools/LiveFeed/LiveFeed.csproj -c Release -o out/live --nologo -
 else todo "build failed: see /tmp/fabio-live-build.log (run ./setup-mac.sh first for the .NET SDK)"; fi
 
 echo "4. Testing the live connection (CME Globex trades)"
-python3 laya/databento_live.py --check && ok "Databento live works" || todo "fix the message above, then run ./setup-databento.sh again"
+"$PY" laya/databento_live.py --check && ok "Databento live works" || todo "fix the message above, then run ./setup-databento.sh again"
 
 echo "5. Gamma levels from FlashAlpha (optional; SPX / SPY levels need a paid plan; Enter to skip)"
 if command -v security >/dev/null 2>&1; then
   security find-generic-password -s laya-flashalpha >/dev/null 2>&1 && echo "   A FlashAlpha key is already saved."
-  if store laya-flashalpha "FlashAlpha API key"; then python3 laya/gamma_feed.py --check || true; fi
+  if store laya-flashalpha "FlashAlpha API key"; then "$PY" laya/gamma_feed.py --check || true; fi
 fi
 
 echo "6. History for the bias (prior sessions and the 3-month value area)"
