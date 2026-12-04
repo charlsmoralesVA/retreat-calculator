@@ -9,7 +9,7 @@
 - The engine runs **models** from `src/Core/Models.cs`. Each one has a switch, a name that appears on every set-up,
   candle card and backtest report, and its own settings that a sweep can tune.
 - Built so far: **ZoneReaction** (SKILL.md's core model: VAL / VAH faded from inside value, the POC as a rejector after
-  acceptance outside value, delta levels) and **IVB-2 (provisional)** (a guess at the initial-balance model, off by
+  acceptance outside value, delta levels) and **IVB retest (provisional)** (a guess at the initial-balance model, off by
   default, rules marked Assumed).
 - Trend models (`src/Core/TrendModels.cs`), built from SKILL.md's principles with every open number a FabioParams
   setting tagged [Assumed]: **MomentumTrend**, **ReloadTrend**, **Trapped**; plus the 3-month composition edges as
@@ -26,7 +26,12 @@
   price further per contract of aggression). Readings tagged [Assumed]; deep effort is stated on 40-range charts and
   runs here on time bars. Off until backtested.
 - Watch mode (`ShadowModels`) lists on a card only the switched-off models whose rules are ALL met on it.
-- Missing: the real IVB rules, volume ledge. They live in `brain/04_models_and_entries.md` and
+- IVB and ledge (`src/Core/IvbLedgeModels.cs`): **IVB-1** (profile-framed breakout of the initial balance), **IVB-2**
+  (breakout bar won with aggressive delta), both with the stop at a protection level (`IvbProtection`, IB midpoint) and
+  a statistical target (`IvbTargetExt`, 1 IB range). SKILL.md states the two models and the ~65-70% target but not the
+  sizes: set both from the chapter. **VolumeLedge**: the edge of a volume shelf in the prior profile (reading Assumed).
+  The older guess is now called "IVB retest (provisional)".
+- Every model SKILL.md names now has a version in the engine; all are off until backtested and checked. They live in `brain/04_models_and_entries.md` and
   `brain/03_order_flow_tools.md`, which only the Mac can read.
 
 ## Rules for each model

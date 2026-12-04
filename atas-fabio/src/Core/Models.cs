@@ -82,7 +82,7 @@ namespace FabioOrderflow.Core
     /// </summary>
     public sealed class IvbRetestModel : SetupModel
     {
-        public override string Name { get { return "IVB-2 (provisional)"; } }
+        public override string Name { get { return "IVB retest (provisional)"; } }
         public override string Description
         {
             get { return "Initial balance: after the first close outside the IB, a retest of its edge won by the breakout side (named in SKILL.md; rules Assumed until taken from the reference)."; }
@@ -114,6 +114,9 @@ namespace FabioOrderflow.Core
             new ExplosionModel(),
             new DeltaPrintModel(),
             new DeepEffortModel(),
+            new IvbProfileModel(),
+            new IvbOrderflowModel(),
+            new VolumeLedgeModel(),
         };
 
         public static SetupModel Find(string name)

@@ -46,7 +46,7 @@ Each call gives you JSON:
 7. **Missing order flow.** A candle with `order_flow: none` comes from 1-minute history: its delta, footprint and big
    trades are unknown, not zero. Use its price, range and volume only, and never call it balanced or absorbed.
 8. **Models on watch** (`model_watch`, when present): switched-off engine models (MomentumTrend, ReloadTrend, Trapped, LockedValue, Stair, GapFill, BandSqueeze, Explosion,
-   DeltaPrint, DeepEffort,
+   DeltaPrint, DeepEffort, IVB-1, IVB-2, VolumeLedge,
    3-month composition and delta-level zones) whose rules are all met on this candle (the set-up the model would have taken). They are never
    traded by the engine. Check them against your skill's chapter for that model; if your read agrees you may `watch` or
    alert, and say the model by name.

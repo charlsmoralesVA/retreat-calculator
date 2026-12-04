@@ -329,6 +329,7 @@ namespace FabioOrderflow.Core
             if (_p.EnableStair == enabled) add(StairZone(k, price));
             if (_p.EnableExplosion == enabled) add(DeepCharts.ExplosionBase(_rth, _curFirst, k, price, _p));
             if (_p.EnableDeltaPrint == enabled) add(DeepCharts.DeltaPrintLevel(_rth, _rthLevels, _curFirst, k, price, _p));
+            if (_p.EnableVolumeLedge == enabled && _sessions.Count > 0) res.AddRange(VolumeLedge.Find(_sessions[_sessions.Count - 1].Profile, _p.TickSize, price, _p));
             return res;
         }
 

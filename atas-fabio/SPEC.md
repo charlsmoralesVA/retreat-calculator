@@ -27,7 +27,7 @@ Provenance tags (also shown next to every line of the on-chart checklist):
 | Big trades: ~60-75 contracts on 5m; no more than ~3 per candle, else scale the filter up | `BigTradeFilter` (60 / 3 stated, 1.25x scale-up mine) | Stated |
 | Not a machine gun | `MaxSignalsPerSession`, `MinBarsBetweenSignals` | Principle |
 | Entry flexible ("100 ways") | Signal = confirming bar close. Retest entries not built | Principle |
-| IB / IVB named; gap fills named as mechanical | `InitialBalance`: IB range, breakout state, gap/fill status shown. Provisional IVB-2 zone behind `EnableIvb` (off by default) | Assumed |
+| IB / IVB named; gap fills named as mechanical | `InitialBalance`: IB range, breakout state, gap/fill status shown. IVB Model 1 (`EnableIvb1`, profile-framed) and Model 2 (`EnableIvb2`, orderflow-confirmed) with protection level and statistical target as Assumed settings; provisional IVB retest behind `EnableIvb`; all off by default | Assumed |
 
 ## Market map (reference levels for Laya, not trade rules)
 

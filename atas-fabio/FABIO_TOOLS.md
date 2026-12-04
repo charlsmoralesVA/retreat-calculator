@@ -74,7 +74,8 @@ Legend:
 | 3-month composition value edges as trade zones | All plans | **Yes** (`UseCompositionZones`, off until backtested) | Yes: `model_watch` |
 | Locked-value, stair and gap models | All plans have the data | **Yes: `LockedValue`, `Stair`, `GapFill`**, off until backtested. Built from the names in SKILL.md in auction terms (Assumed): check them against `brain/04` on the Mac | Yes: in her reads, and `model_watch` when their rules are met |
 | Band squeeze, explosion rule, delta print, deep effort | All plans have the data | **Yes: `BandSqueeze`, `Explosion`, `DeltaPrint`, `DeepEffort`**, off until backtested. SKILL.md gives "don't diddle in the middle" and "path of least resistance"; the rest is a reading (Assumed), on time bars rather than range charts: check against `brain/03`/`brain/04` | Yes: `model_watch`, plus `in_compression` and `path_of_least_resistance` on every card |
-| Volume ledge; IVB real rules | All plans have the data | **Not yet**: rules on the Mac | Yes, in her reads |
+| IVB Model 1 (profile-framed) and Model 2 (orderflow-confirmed) | All plans have the data | **Yes: `IVB-1`, `IVB-2`**, off until backtested. Stated: the two models and a statistical protection level / target (~65-70% quoted). Assumed: the frame (IB vs prior POC, no value edge in the way), protection = IB midpoint, target = 1 IB range | Yes: `model_watch` |
+| Volume ledge | All plans have the data | **Yes: `VolumeLedge`** (edge of a volume shelf in the prior profile, defended on the retest), off; reading Assumed | Yes: `model_watch` |
 
 ## 3. Plans
 

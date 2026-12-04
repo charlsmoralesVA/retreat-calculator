@@ -113,5 +113,14 @@ namespace FabioOrderflow.Core
         public decimal DeltaPrintMult = 2.5m;                // [Assumed] a delta print is >= 2.5 x the average |delta|
         public int DeepEffortBars = 12;                      // [Assumed] window for the path of least resistance (stated on 40-range charts)
         public decimal DeepEffortRatio = 1.5m;               // [Assumed] one side moves price 1.5 x further per contract
+
+        // ---- IVB Model 1 / Model 2 and volume ledge (IvbLedgeModels.cs). Off until backtested ----
+        public bool EnableIvb1 = false;                      // [Stated] Model 1: profile-framed
+        public bool EnableIvb2 = false;                      // [Stated] Model 2: orderflow-confirmed
+        public decimal IvbProtection = 0.5m;                 // [Assumed] protection level: half the IB range back inside (the IB midpoint)
+        public decimal IvbTargetExt = 1.0m;                  // [Assumed] statistical target: 1 IB range beyond the edge (quoted hit ~65-70%; size not stated)
+        public bool EnableVolumeLedge = false;
+        public int LedgeTicks = 4;                           // [Assumed] compare 4 ticks on each side of a price
+        public decimal LedgeRatio = 2.5m;                    // [Assumed] the shelf side has >= 2.5 x the volume of the other side
     }
 }
