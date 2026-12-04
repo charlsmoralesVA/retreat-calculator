@@ -21,6 +21,8 @@ namespace FabioOrderflow.Core
         public decimal BodyFraction, ClosePosition;           // close position: 0 = at the low, 1 = at the high
         public int BigBuys = -1, BigSells = -1;
         public bool HasFlow = true;
+        /// <summary>Switched-off models / zones whose rules are met (or one check short) on this candle: shown, never traded.</summary>
+        public List<SetupEvaluation> Watch;
         // footprint
         public decimal BarPoc, MaxAskPrice, MaxAskVolume, MaxBidPrice, MaxBidVolume;
         public decimal BidShareAtLow, AskShareAtHigh;         // share of the bar's selling printed in the bottom rows / buying in the top rows
@@ -80,6 +82,14 @@ namespace FabioOrderflow.Core
                     { "confluence_met", Checklist.ConfluenceMet }, { "confluence_total", Checklist.ConfluenceCount },
                     { "checks", Checklist.Checks.Select(c => (object)(c.State == CheckState.Met ? "[x] " : c.State == CheckState.NotMet ? "[ ] " : "[?] ") + c.Name + (string.IsNullOrEmpty(c.Detail) ? "" : " - " + c.Detail)).ToList() }
                 };
+            if (Watch != null && Watch.Count > 0)
+                d["model_watch"] = Watch.Select(w => (object)new Dictionary<string, object>
+                {
+                    { "model", w.Model }, { "tag", w.Tag }, { "side", w.Side.ToString() }, { "level", w.Zone == null ? 0 : w.Zone.Price },
+                    { "status", w.AllRequiredMet ? "all rules met" : "one check short: " + w.Checks.First(x => x.Required && x.State != CheckState.Met).Name },
+                    { "entry", w.Entry }, { "stop", w.Stop }, { "target", w.Target }, { "rr", R(w.Rr) },
+                    { "traded", false }, { "note", "switched off in the engine until backtested; your read decides" }
+                }).ToList();
             if (Liquidity != null) d["liquidity"] = Liquidity.ToJson();
             if (Ladder != null && Ladder.Length > 0) d["footprint_ladder"] = LadderJson();
             return d;

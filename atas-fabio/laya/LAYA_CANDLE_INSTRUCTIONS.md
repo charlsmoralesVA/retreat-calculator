@@ -43,7 +43,11 @@ Each call gives you JSON:
    profiles), or `none`.
 7. **Missing order flow.** A candle with `order_flow: none` comes from 1-minute history: its delta, footprint and big
    trades are unknown, not zero. Use its price, range and volume only, and never call it balanced or absorbed.
-8. **The engine's checklist** (`engine_checklist`) is a second opinion, not the answer. Disagree when the tape says so.
+8. **Models on watch** (`model_watch`, when present): switched-off engine models (MomentumTrend, ReloadTrend, Trapped,
+   3-month composition and delta-level zones) whose rules are met, or one check short, on this candle. They are never
+   traded by the engine. Check them against your skill's chapter for that model; if your read agrees you may `watch` or
+   alert, and say the model by name.
+9. **The engine's checklist** (`engine_checklist`) is a second opinion, not the answer. Disagree when the tape says so.
 
 ## Phase (pick one)
 `away_from_zones` (in the middle - no trade), `approaching_zone`, `battle_at_zone` (absorption seen, no winner yet),

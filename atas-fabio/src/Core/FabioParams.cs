@@ -71,5 +71,22 @@ namespace FabioOrderflow.Core
         public bool EnableZoneReaction = true;               // the core model of SKILL.md (Models.cs); off only to test other models alone
         public bool EnableIvb = false;                       // [Assumed] model named in SKILL.md, rules are in references/deep-charts-models.md
         public int IbMinutes = 60;                           // [Assumed]
+
+        // ---- composition (3-month) value edges as trade zones ----
+        public bool UseCompositionZones = false;             // [Principle] the long-term auction flips at the composition VA; off until backtested
+        // inside: 3-month VAH faded short, VAL long; accepted above / below: the edge retested from outside (last line of defense)
+
+        // ---- trend models (TrendModels.cs). Off until backtested on real data (MODELS_GUIDE.md rule 3) ----
+        public bool EnableMomentumTrend = false;
+        public bool EnableReloadTrend = false;
+        public bool EnableTrapped = false;
+        public bool ShadowModels = true;                     // switched-off models still run and tell Laya when their rules are met (never traded)
+        public int MomPullbackBars = 3;                      // [Assumed] a momentum pullback lasts 1-3 bars
+        public decimal MomMinPullbackRanges = 0.5m;          // [Assumed] pullback depth >= 0.5 x the average bar range
+        public decimal MomMaxPullbackEffort = 0.75m;         // [Principle] counter-trend delta per pullback bar <= 0.75 x average |delta|
+        public bool MomRequireVwapHold = true;               // [Assumed] the pullback holds the session VWAP
+        public decimal MomentumRr = 1.0m;                    // [Stated] momentum model quoted ~1:1 (~75% win)
+        public int ReloadMinLegBars = 3;                     // [Assumed] a trend leg of at least 3 bars before its reload level counts
+        public int TrapLookback = 6;                         // [Assumed] "fresh extreme" = beyond the last 6 bars
     }
 }

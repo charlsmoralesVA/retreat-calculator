@@ -63,14 +63,16 @@ Legend:
 | Order book / heatmap (resting bids and offers) | All plans (DOM, Heatmap) | **Context** (not in SKILL.md, so never a rule): walls near price, imbalance, walls pulled or eaten since the last candle; live only | Yes: `liquidity` on every live candle; on the dashboard tape. With `--ib` / `--databento`: a live heatmap panel (10 levels each side, 1 s columns, 45 min) plus the forming candle and its live footprint, 4 updates a second ([`IB_GUIDE.md`](IB_GUIDE.md)) |
 | Session cumulative delta | All plans (Cumulative Delta) | **Map** | Yes |
 | Stop just beyond the zone; target at the prior control level / POC / value edge, or about 1:2 | Order management with real futures: **PRO and up** | **Rule**: bracket order, flat at 16:00 | Yes: sees entry / stop / target, approves or rejects |
-| Trapped participants (reload vs rejection) | All plans | **No** (reference file) | Can read it from the footprint; no rule |
+| Trapped participants (reload vs rejection) | All plans | **Yes, `Trapped` model** (off until backtested; rules from the skill's principle, numbers Assumed) | Yes: `model_watch` on the card when its rules are met |
 
 ### Supplementary (deep-charts) and the trend models
 | Tool | ATAS plan | Engine | Laya |
 |---|---|---|---|
 | Delta print | All plans have the data | **No**: definition is in the missing reference | No |
 | Deep-effort / best-effort algo, path of least resistance, range charts (40 / 80 range) | Range charts: **PLUS and up** | **No**; the engine is tested on 5-minute bars only | No |
-| Momentum, reload-trend, locked-value and stair models; band squeeze; explosion rule; volume ledge | All plans have the data | **Not yet**: the model framework is ready (`MODELS_GUIDE.md`); the rules are in the new skill's `brain/04`, on the Mac | Yes, in her reads: she has the new skill |
+| Momentum and reload-trend models | All plans have the data | **Yes: `MomentumTrend` (~1:1, as quoted) and `ReloadTrend`**, off until backtested; align their Assumed numbers with `brain/04` on the Mac | Yes: in her reads, and `model_watch` on the card when their rules are met |
+| 3-month composition value edges as trade zones | All plans | **Yes** (`UseCompositionZones`, off until backtested) | Yes: `model_watch` |
+| Locked-value and stair models; band squeeze; explosion rule; volume ledge | All plans have the data | **Not yet**: the rules are in the new skill's `brain/04`, on the Mac | Yes, in her reads: she has the new skill |
 
 ## 3. Plans
 

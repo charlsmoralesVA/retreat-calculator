@@ -21,6 +21,9 @@ namespace FabioOrderflow.Core
         public FabioParams P;
         public EvalContext Eval;                              // footprint and delta levels for the confluence checks
         public bool Closed;
+        public ValueLocation Location;                        // vs the prior value area (acceptance = the last closes outside it)
+        public AuctionPosition Auction;                       // vs the 3-month composition value area
+        public decimal Vwap;                                  // session VWAP through the bar being judged
     }
 
     /// <summary>
@@ -62,7 +65,11 @@ namespace FabioOrderflow.Core
             get { return new[] { "ZoneToleranceTicks", "AbsorbDeltaMult", "MaxAbsorbProgress", "ConfirmDeltaMult", "MinBodyFraction", "MaxConfirmBars",
                                  "StruggleEff", "ExplosiveEff", "RequireApproachFilter", "RequireBiasAlignment", "UseDeltaLevels", "DefaultRr", "MinRr", "StopBufferTicks" }; }
         }
-        public override bool OwnsZone(Zone z) { return z.Kind != ZoneKind.IbHigh && z.Kind != ZoneKind.IbLow; }
+        public override bool OwnsZone(Zone z)
+        {
+            return z.Kind == ZoneKind.Vah || z.Kind == ZoneKind.Val || z.Kind == ZoneKind.Poc || z.Kind == ZoneKind.DeltaLevel
+                || z.Kind == ZoneKind.CompVah || z.Kind == ZoneKind.CompVal;
+        }
         public override SetupEvaluation EvaluateZone(ModelContext c, Zone z)
         {
             return SetupEvaluator.EvaluateZoneReaction(c.Bars, c.Index, c.SessionFirst, z, c.Bias, c.Zones, c.P, Name, c.Eval);
@@ -97,6 +104,9 @@ namespace FabioOrderflow.Core
         {
             new ZoneReactionModel(),
             new IvbRetestModel(),
+            new MomentumTrendModel(),
+            new ReloadTrendModel(),
+            new TrappedTradersModel(),
         };
 
         public static SetupModel Find(string name)

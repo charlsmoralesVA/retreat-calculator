@@ -34,6 +34,7 @@ using FabioOrderflow.Core;
 // Options: --instrument ES --tick-size 0.25 --minutes 5 --rth 09:30-16:00 --tz America/New_York --port 8766 --token X
 //          --timeout 90 --history FILE --cache-dir data/live --days 95 --close-grace-ms 250 --state-ms 250
 //          --quiet-seconds 20 --source "label shown on the dashboard" --live-ms 100 --heat-ms 1000 --heat-minutes 45
+//          --settings "EnableMomentumTrend=true;UseDeltaLevels=true"  (engine settings, as in the backtest's settings line)
 //          --exit-when-feed-ends (tests)
 //
 // GET /live?after=<unix ms> (besides the bridge's own endpoints): the forming candle with its footprint ladder, the best
@@ -123,6 +124,8 @@ namespace FabioOrderflow.LiveFeed
                 Func<string, string, string> get = (k, d) => opt.ContainsKey(k) ? opt[k] : d;
 
                 _p = new FabioParams { TickSize = decimal.Parse(get("--tick-size", "0.25"), Inv) };
+                var settingsErr = BarBacktest.ApplySettingsLine(_p, get("--settings", ""));
+                if (settingsErr != null) throw new ArgumentException("--settings: " + settingsErr);
                 var rth = get("--rth", "09:30-16:00").Split('-');
                 _p.RthStart = TimeSpan.Parse(rth[0], Inv); _p.RthEnd = TimeSpan.Parse(rth[1], Inv);
                 _zone = ExchangeTime.Find(get("--tz", "America/New_York")) ?? throw new ArgumentException("unknown time zone " + get("--tz", ""));

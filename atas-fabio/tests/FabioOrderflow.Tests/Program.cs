@@ -512,6 +512,7 @@ namespace FabioOrderflow.Tests
             AddTests.Run();
             HostSimTests.Run();
             BacktestTests.Run();
+            TrendTests.Run();
             Console.WriteLine("\n{0} passed, {1} failed", T.Passed, T.Failed);
             return T.Failed == 0 ? 0 : 1;
         }

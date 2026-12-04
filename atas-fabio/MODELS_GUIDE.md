@@ -11,8 +11,12 @@
 - Built so far: **ZoneReaction** (SKILL.md's core model: VAL / VAH faded from inside value, the POC as a rejector after
   acceptance outside value, delta levels) and **IVB-2 (provisional)** (a guess at the initial-balance model, off by
   default, rules marked Assumed).
-- Missing: every model written in the skill's chapters, such as momentum, reload trend, locked value, stair, gap, the
-  real IVB rules, trapped participants, delta print, deep effort. They live in `brain/04_models_and_entries.md` and
+- Trend models (`src/Core/TrendModels.cs`), built from SKILL.md's principles with every open number a FabioParams
+  setting tagged [Assumed]: **MomentumTrend**, **ReloadTrend**, **Trapped**; plus the 3-month composition edges as
+  zones (`UseCompositionZones`). All off until backtested; with `ShadowModels` (on) Laya sees them in `model_watch`.
+  **First job on the Mac:** compare each with its section of `brain/04_models_and_entries.md` and fix any rule or
+  number that differs (say which in the commit).
+- Missing: locked value, stair, gap, the real IVB rules, delta print, deep effort. They live in `brain/04_models_and_entries.md` and
   `brain/03_order_flow_tools.md`, which only the Mac can read.
 
 ## Rules for each model

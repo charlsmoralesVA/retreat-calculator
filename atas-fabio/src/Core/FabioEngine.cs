@@ -284,10 +284,12 @@ namespace FabioOrderflow.Core
             return ZoneEngine.DeltaLevels(_curProfile, devStats, price, _p.DeltaMode);
         }
 
-        private List<Zone> BuildZones(SessionSnapshot prior, decimal price, out IbInfo ib)
+        private List<Zone> BuildZones(SessionSnapshot prior, decimal price, out IbInfo ib, int k = -1)
         {
             var zones = ZoneEngine.Build(prior.Stats, _location, _p);
+            if (_p.UseCompositionZones) zones.AddRange(ZoneEngine.CompositionZones(_comp, _auction));
             if (_p.UseDeltaLevels) zones.AddRange(SessionDeltaLevels(price));
+            if (_p.EnableReloadTrend) { var rz = ReloadZone(k < 0 ? _rth.Count - 1 : k, price); if (rz != null) zones.Add(rz); }
             ib = InitialBalance.Compute(SessionBars(), _p.RthStart, _p.IbMinutes);
             if (_p.EnableIvb && ib.Complete && ib.Breakout == Side.Long)
                 zones.Add(new Zone { Kind = ZoneKind.IbHigh, Price = ib.High, Candidate = Side.Long, Label = "IB high (retest after breakout up)", Source = Provenance.Assumed });
@@ -296,20 +298,67 @@ namespace FabioOrderflow.Core
             return zones;
         }
 
+        private Zone ReloadZone(int k, decimal price)
+        {
+            if (k < _curFirst || k >= _rth.Count) return null;
+            string note;
+            var bias = BiasEngine.FinalBias(_narrative, _auction, _comp != null, out note);
+            Side t = _location == ValueLocation.AcceptedAbove && bias != Bias.Bearish ? Side.Long
+                   : _location == ValueLocation.AcceptedBelow && bias != Bias.Bullish ? Side.Short : Side.None;
+            return Trend.ReloadLevel(_rth, _rthLevels, _curFirst, k, t, price, _p);
+        }
+
+        private decimal VwapThrough(int k)
+        {
+            decimal pv = _vwapPv, v = _vwapV;
+            if (_accum < k && _rthKey[k] == _curKey) foreach (var l in _rthLevels[k]) { pv += l.Price * (l.Bid + l.Ask); v += l.Bid + l.Ask; }
+            return v > 0 ? pv / v : 0;
+        }
+
+        /// <summary>
+        /// Watch mode: the models and zones that are switched off still run on each closed candle, and the candle card
+        /// lists those whose rules are met (or one check short), so Laya sees them. They never become set-ups and never
+        /// change the targets of the switched-on models.
+        /// </summary>
+        private List<SetupEvaluation> Shadow(ModelContext mc, int k, decimal price)
+        {
+            var res = new List<SetupEvaluation>();
+            var extra = new List<Zone>();
+            if (!_p.EnableReloadTrend) { var rz = ReloadZone(k, price); if (rz != null) extra.Add(rz); }
+            if (!_p.UseCompositionZones) extra.AddRange(ZoneEngine.CompositionZones(_comp, _auction));
+            if (!_p.UseDeltaLevels) extra.AddRange(SessionDeltaLevels(price));
+            foreach (var m in ModelRegistry.All)
+            {
+                bool on = m.IsEnabled(_p);
+                foreach (var z in mc.Zones.Concat(extra))
+                    if (z.Candidate != Side.None && m.OwnsZone(z) && (!on || extra.Contains(z)))
+                    {
+                        var ev = m.EvaluateZone(mc, z);
+                        if (ev != null) res.Add(ev);
+                    }
+                if (!on) res.AddRange(m.Evaluate(mc));
+            }
+            return res.Where(e => e.RequiredCount > 0 && e.RequiredMetCount >= e.RequiredCount - 1)
+                      .OrderByDescending(e => e.AllRequiredMet).ThenByDescending(e => e.Score).Take(4).ToList();
+        }
+
+        private List<SetupEvaluation> _lastWatch = new List<SetupEvaluation>();
+
         private SetupEvaluation Evaluate(int k, bool closed)
         {
             if (_sessions.Count == 0) return null;
             var prior = _sessions[_sessions.Count - 1];
             decimal price = _rth[k].Close;
             IbInfo ib;
-            var zones = BuildZones(prior, price, out ib);
+            var zones = BuildZones(prior, price, out ib, k);
             string note;
             Bias final = BiasEngine.FinalBias(_narrative, _auction, _comp != null, out note);
             var ctx = new EvalContext { Levels = _rthLevels, DeltaLevels = SessionDeltaLevels(price) };
             var mc = new ModelContext
             {
                 Bars = _rth, Levels = _rthLevels, Index = k, SessionFirst = _curFirst, Prior = prior, Sessions = _sessions,
-                Composition = _comp, Zones = zones, Ib = ib, Bias = final, Price = price, P = _p, Eval = ctx, Closed = closed
+                Composition = _comp, Zones = zones, Ib = ib, Bias = final, Price = price, P = _p, Eval = ctx, Closed = closed,
+                Location = _location, Auction = _auction, Vwap = VwapThrough(k)
             };
 
             SetupEvaluation best = null;
@@ -329,6 +378,12 @@ namespace FabioOrderflow.Core
             foreach (var m in ModelRegistry.All)          // models that do not trade a profile zone
                 if (m.IsEnabled(_p)) foreach (var ev in m.Evaluate(mc)) consider(ev);
 
+            if (closed && !Lean)
+            {
+                _lastWatch = _p.ShadowModels ? Shadow(mc, k, price) : new List<SetupEvaluation>();
+                foreach (var w in _lastWatch) w.Closed = true;
+            }
+
             if (closed && best != null && best.AllRequiredMet
                 && _signalsThisSession < _p.MaxSignalsPerSession
                 && k - _lastSignalRth >= _p.MinBarsBetweenSignals
@@ -347,7 +402,7 @@ namespace FabioOrderflow.Core
             {
                 Seq = _rthGlobal[k], Time = b.Time, Session = _rthKey[k],
                 Open = b.Open, High = b.High, Low = b.Low, Close = b.Close, Volume = b.Volume, Delta = b.Delta,
-                BigBuys = b.BigBuys, BigSells = b.BigSells, Checklist = best
+                BigBuys = b.BigBuys, BigSells = b.BigSells, Checklist = best, Watch = _lastWatch
             };
             var stats = BarStats.Rolling(_rth, k, _p.StatsWindow);
             c.HasFlow = b.HasFlow;
@@ -381,7 +436,7 @@ namespace FabioOrderflow.Core
                 var prior = _sessions[_sessions.Count - 1];
                 c.PriorPoc = prior.Stats.Poc; c.PriorVah = prior.Stats.Vah; c.PriorVal = prior.Stats.Val;
                 IbInfo ib;
-                var zones = BuildZones(prior, b.Close, out ib);
+                var zones = BuildZones(prior, b.Close, out ib, k);
                 if (ib != null && ib.Started) { c.IbHigh = ib.High; c.IbLow = ib.Low; }
                 Zone near = null, level = null;
                 foreach (var z in zones)

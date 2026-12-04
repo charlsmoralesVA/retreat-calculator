@@ -11,6 +11,8 @@
 #   ./start-laya.sh --ib                 LIVE CME data from Interactive Brokers (IB Gateway or TWS running and logged in;
 #                                        run ./setup-ib.sh once): tick-by-tick trades + 10-level book, same tools as above.
 #                                        LAYA_IB_PORT=4002 for a paper login, 7496 for TWS; LAYA_IB_HISTORY_DAYS=66
+#   LAYA_ENGINE_SETTINGS="EnableMomentumTrend=true;UseDeltaLevels=true" ./start-laya.sh --ib
+#                                        engine settings for --ib / --databento (paste the backtest's settings line)
 #   ./start-laya.sh --no-runner          dashboard only (start Laya from its button)
 #   ./start-laya.sh --no-open            do not open the browser (used by laya-service.sh)
 #   LAYA_KEEP_AWAKE=0 ./start-laya.sh    let the Mac sleep (Laya then misses candles while it sleeps)
@@ -64,12 +66,12 @@ if [ $DATABENTO = 1 ] || [ $IB = 1 ]; then
     HF="${LAYA_HISTORY:-data/$PRODUCT.bars.gz}"; [ -f "$HF" ] || HF="data/$PRODUCT.ib.bars.gz"
     HIST=(); [ -f "$HF" ] && HIST=(--history "$HF")
     echo "starting the Interactive Brokers live feed for $PRODUCT on port $IBPORT (log: /tmp/fabio-live.log) ..."
-    dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${HIST[@]+"${HIST[@]}"} --source "Interactive Brokers (tick-by-tick + 10-level book)" \
+    dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${LAYA_ENGINE_SETTINGS:+--settings "$LAYA_ENGINE_SETTINGS"} ${HIST[@]+"${HIST[@]}"} --source "Interactive Brokers (tick-by-tick + 10-level book)" \
       -- python3 "$ROOT/laya/ib_live.py" --product "$PRODUCT" --port "$IBPORT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
   else
     HIST=(); HF="${LAYA_HISTORY:-data/$PRODUCT.bars.gz}"; [ -f "$HF" ] && HIST=(--history "$HF")
     echo "starting the Databento live feed for $PRODUCT (log: /tmp/fabio-live.log) ..."
-    dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${HIST[@]+"${HIST[@]}"} -- python3 "$ROOT/laya/databento_live.py" --product "$PRODUCT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
+    dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${LAYA_ENGINE_SETTINGS:+--settings "$LAYA_ENGINE_SETTINGS"} ${HIST[@]+"${HIST[@]}"} -- python3 "$ROOT/laya/databento_live.py" --product "$PRODUCT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
   fi
   FEED=$!
   GAMMA=""

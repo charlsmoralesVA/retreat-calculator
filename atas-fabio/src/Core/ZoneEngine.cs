@@ -53,6 +53,31 @@ namespace FabioOrderflow.Core
         }
 
         /// <summary>
+        /// The 3-month composition value edges. Inside the composition value area the long term is balanced: its VAH is
+        /// faded short and its VAL long. Once price has been accepted above (below) it, the auction has moved, and a retest
+        /// of that edge from outside is the long-term line of defense (traded with the move).
+        /// </summary>
+        public static List<Zone> CompositionZones(ProfileStats comp, AuctionPosition pos)
+        {
+            var z = new List<Zone>();
+            if (comp == null) return z;
+            switch (pos)
+            {
+                case AuctionPosition.Inside:
+                    z.Add(new Zone { Kind = ZoneKind.CompVah, Price = comp.Vah, Candidate = Side.Short, Label = "3-month VAH (sellers defend; balanced long term)", Source = Provenance.Principle });
+                    z.Add(new Zone { Kind = ZoneKind.CompVal, Price = comp.Val, Candidate = Side.Long, Label = "3-month VAL (buyers defend; balanced long term)", Source = Provenance.Principle });
+                    break;
+                case AuctionPosition.Above:
+                    z.Add(new Zone { Kind = ZoneKind.CompVah, Price = comp.Vah, Candidate = Side.Long, Label = "3-month VAH retest from above (line of defense)", Source = Provenance.Principle });
+                    break;
+                case AuctionPosition.Below:
+                    z.Add(new Zone { Kind = ZoneKind.CompVal, Price = comp.Val, Candidate = Side.Short, Label = "3-month VAL retest from below (line of defense)", Source = Provenance.Principle });
+                    break;
+            }
+            return z;
+        }
+
+        /// <summary>
         /// Most significant aggression (largest |delta| at a price) on each side of the current price.
         /// Balanced: only levels outside [Val, Vah] of the profile. Swing: anywhere in the profile.
         /// "Significant" = largest |delta| is my reading of the rule; the reference files may define it more precisely.

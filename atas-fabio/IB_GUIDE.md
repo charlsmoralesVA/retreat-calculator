@@ -131,3 +131,13 @@ python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /
 | Data stops when you open the IBKR app | one market-data session per username (see above) |
 | Badge says "catching up" | the replay since the last candle is running |
 | "no trades for N s" | the market is closed (CME: Sunday 18:00 to Friday 17:00 New York, break 17:00–18:00) |
+
+## Switching engine models on (after a backtest)
+
+The trend models (MomentumTrend, ReloadTrend, Trapped), the 3-month composition zones and the delta-level zones are
+off by default. Laya still sees them on every candle (`model_watch`). Once a backtest on real trade data supports them:
+
+```bash
+./backtest.sh models --bars data/ES.bars.gz                      # each model alone, in- and out-of-sample
+LAYA_ENGINE_SETTINGS="EnableMomentumTrend=true;UseDeltaLevels=true" ./start-laya.sh --ib
+```
