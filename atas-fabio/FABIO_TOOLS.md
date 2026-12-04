@@ -73,7 +73,8 @@ Legend:
 | Momentum and reload-trend models | All plans have the data | **Yes: `MomentumTrend` (~1:1, as quoted) and `ReloadTrend`**, off until backtested; align their Assumed numbers with `brain/04` on the Mac | Yes: in her reads, and `model_watch` on the card when their rules are met |
 | 3-month composition value edges as trade zones | All plans | **Yes** (`UseCompositionZones`, off until backtested) | Yes: `model_watch` |
 | Locked-value, stair and gap models | All plans have the data | **Yes: `LockedValue`, `Stair`, `GapFill`**, off until backtested. Built from the names in SKILL.md in auction terms (Assumed): check them against `brain/04` on the Mac | Yes: in her reads, and `model_watch` when their rules are met |
-| Band squeeze; explosion rule; volume ledge | All plans have the data | **Not yet**: the rules are in the new skill's `brain/04`, on the Mac | Yes, in her reads: she has the new skill |
+| Band squeeze, explosion rule, delta print, deep effort | All plans have the data | **Yes: `BandSqueeze`, `Explosion`, `DeltaPrint`, `DeepEffort`**, off until backtested. SKILL.md gives "don't diddle in the middle" and "path of least resistance"; the rest is a reading (Assumed), on time bars rather than range charts: check against `brain/03`/`brain/04` | Yes: `model_watch`, plus `in_compression` and `path_of_least_resistance` on every card |
+| Volume ledge; IVB real rules | All plans have the data | **Not yet**: rules on the Mac | Yes, in her reads |
 
 ## 3. Plans
 

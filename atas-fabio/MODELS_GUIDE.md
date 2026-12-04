@@ -20,7 +20,13 @@
   traded to the other edge), **Stair** (trend in steps: retest of the last step's edge) and **GapFill** (unaccepted
   opening gap traded to the prior close). SKILL.md only names them, so each is a reading in auction terms, tagged
   [Assumed]: check the definition itself against `brain/04`, not just the numbers. Off until backtested.
-- Missing: the real IVB rules, band squeeze, explosion rule, delta print, deep effort. They live in `brain/04_models_and_entries.md` and
+- Deep-charts models (`src/Core/DeepChartsModels.cs`): **BandSqueeze** (trade the compression's breakout won in the
+  body, never its middle), **Explosion** (the base of an explosion out of balance holds on the retest), **DeltaPrint**
+  (the session's outsized delta bar marks a level its side defends) and **DeepEffort** (trade with the side that moves
+  price further per contract of aggression). Readings tagged [Assumed]; deep effort is stated on 40-range charts and
+  runs here on time bars. Off until backtested.
+- Watch mode (`ShadowModels`) lists on a card only the switched-off models whose rules are ALL met on it.
+- Missing: the real IVB rules, volume ledge. They live in `brain/04_models_and_entries.md` and
   `brain/03_order_flow_tools.md`, which only the Mac can read.
 
 ## Rules for each model

@@ -169,19 +169,19 @@ namespace FabioOrderflow.Tests
             var p = new FabioParams();
             var s = BarFile.Load(path, false, p.RthStart, p.RthEnd, null, new DateTime(2023, 4, 1));
             var eng = new FabioEngine(p);
-            int cards = 0, watched = 0, signals = 0; var models = new HashSet<string>();
+            int cards = 0, watched = 0, signals = 0; var models = new HashSet<string>(); var per = new Dictionary<string, int[]>();
             for (int i = 0; i < s.Bars.Count; i++)
             {
                 var st = eng.Update(i, s.Bars[i], s.Levels[i], false);
                 foreach (var c in st.ClosedCandles)
                 {
                     cards++;
-                    if (c.Watch != null && c.Watch.Count > 0) { watched++; foreach (var w in c.Watch) models.Add(w.Model); }
+                    if (c.Watch != null && c.Watch.Count > 0) { watched++; foreach (var w in c.Watch) { models.Add(w.Model); int[] a; if (!per.TryGetValue(w.Model, out a)) per[w.Model] = a = new int[2]; a[w.AllRequiredMet ? 0 : 1]++; } }
                     if (c.ToJson().ContainsKey("model_watch") != (c.Watch != null && c.Watch.Count > 0)) { T.Expect(false, "model_watch in the card JSON"); return; }
                 }
                 foreach (var sg in st.NewSignals) { signals++; if (sg.Model != "ZoneReaction") { T.Expect(false, "a switched-off model produced a set-up: " + sg.Model); return; } }
             }
-            Console.WriteLine(string.Format("  ({0} cards, {1} with model_watch: {2}; {3} set-ups)", cards, watched, string.Join(", ", models), signals));
+            Console.WriteLine(string.Format("  ({0} cards, {1} with model_watch: {2}; {3} set-ups)", cards, watched, string.Join(", ", per.OrderByDescending(kv => kv.Value[0] + kv.Value[1]).Select(kv => kv.Key + " " + kv.Value[0] + " met / " + kv.Value[1] + " waiting")), signals));
             T.Eq(true, watched > 0, "switched-off models appear on Laya's candle cards (model_watch)");
             T.Eq(true, models.Any(m => m == "MomentumTrend" || m == "ReloadTrend" || m == "Trapped"), "trend models are among them");
         }

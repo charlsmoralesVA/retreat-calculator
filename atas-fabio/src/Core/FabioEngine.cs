@@ -289,8 +289,7 @@ namespace FabioOrderflow.Core
             var zones = ZoneEngine.Build(prior.Stats, _location, _p);
             if (_p.UseCompositionZones) zones.AddRange(ZoneEngine.CompositionZones(_comp, _auction));
             if (_p.UseDeltaLevels) zones.AddRange(SessionDeltaLevels(price));
-            if (_p.EnableReloadTrend) { var rz = ReloadZone(k < 0 ? _rth.Count - 1 : k, price); if (rz != null) zones.Add(rz); }
-            if (_p.EnableStair) { var sz = StairZone(k < 0 ? _rth.Count - 1 : k, price); if (sz != null) zones.Add(sz); }
+            zones.AddRange(ModelZones(k < 0 ? _rth.Count - 1 : k, price, true));
             ib = InitialBalance.Compute(SessionBars(), _p.RthStart, _p.IbMinutes);
             if (_p.EnableIvb && ib.Complete && ib.Breakout == Side.Long)
                 zones.Add(new Zone { Kind = ZoneKind.IbHigh, Price = ib.High, Candidate = Side.Long, Label = "IB high (retest after breakout up)", Source = Provenance.Assumed });
@@ -319,6 +318,20 @@ namespace FabioOrderflow.Core
             return Structure.StairStep(_rth, _curFirst, k, TrendNow(), price, _p);
         }
 
+        /// <summary>Levels that belong to one model (reload, stair, explosion base, delta print): those of the switched-on
+        /// models (enabled = true) or of the switched-off ones for watch mode (enabled = false).</summary>
+        private List<Zone> ModelZones(int k, decimal price, bool enabled)
+        {
+            var res = new List<Zone>();
+            if (k < _curFirst || k >= _rth.Count) return res;
+            Action<Zone> add = z => { if (z != null) res.Add(z); };
+            if (_p.EnableReloadTrend == enabled) add(ReloadZone(k, price));
+            if (_p.EnableStair == enabled) add(StairZone(k, price));
+            if (_p.EnableExplosion == enabled) add(DeepCharts.ExplosionBase(_rth, _curFirst, k, price, _p));
+            if (_p.EnableDeltaPrint == enabled) add(DeepCharts.DeltaPrintLevel(_rth, _rthLevels, _curFirst, k, price, _p));
+            return res;
+        }
+
         private decimal VwapThrough(int k)
         {
             decimal pv = _vwapPv, v = _vwapV;
@@ -328,15 +341,14 @@ namespace FabioOrderflow.Core
 
         /// <summary>
         /// Watch mode: the models and zones that are switched off still run on each closed candle, and the candle card
-        /// lists those whose rules are met (or one check short), so Laya sees them. They never become set-ups and never
+        /// lists those whose rules are met (all rules met), so Laya sees them. They never become set-ups and never
         /// change the targets of the switched-on models.
         /// </summary>
         private List<SetupEvaluation> Shadow(ModelContext mc, int k, decimal price)
         {
             var res = new List<SetupEvaluation>();
             var extra = new List<Zone>();
-            if (!_p.EnableReloadTrend) { var rz = ReloadZone(k, price); if (rz != null) extra.Add(rz); }
-            if (!_p.EnableStair) { var sz = StairZone(k, price); if (sz != null) extra.Add(sz); }
+            extra.AddRange(ModelZones(k, price, false));
             if (!_p.UseCompositionZones) extra.AddRange(ZoneEngine.CompositionZones(_comp, _auction));
             if (!_p.UseDeltaLevels) extra.AddRange(SessionDeltaLevels(price));
             foreach (var m in ModelRegistry.All)
@@ -350,7 +362,9 @@ namespace FabioOrderflow.Core
                     }
                 if (!on) res.AddRange(m.Evaluate(mc));
             }
-            return res.Where(e => e.RequiredCount > 0 && e.RequiredMetCount >= e.RequiredCount - 1)
+            // all rules met on this candle: the set-up the model would have taken (a 'waiting' reading is not shown:
+            // for one-candle triggers it is already over when the candle closes)
+            return res.Where(e => e.RequiredCount > 0 && e.AllRequiredMet)
                       .OrderByDescending(e => e.AllRequiredMet).ThenByDescending(e => e.Score).Take(4).ToList();
         }
 
@@ -468,6 +482,16 @@ namespace FabioOrderflow.Core
                         c.ApproachState = ap.State.ToString(); c.ApproachEfficiency = ap.Efficiency;
                     }
                 }
+            }
+            if (k >= _curFirst)
+            {
+                decimal ratio;
+                var path = DeepCharts.PathOfLeastResistance(_rth, _curFirst, k, _p, out ratio);
+                c.PathOfLeastResistance = path == Side.Long ? "up" : path == Side.Short ? "down" : "none";
+                c.PathRatio = ratio;
+                decimal hi, lo;
+                var sq = BarStats.Rolling(_rth, Math.Max(0, k - _p.SqueezeBars + 1), _p.StatsWindow);
+                c.InCompression = k - _p.SqueezeBars + 1 >= _curFirst && DeepCharts.Compression(_rth, k, _p.SqueezeBars, sq.AvgRange, _p, out hi, out lo);
             }
             c.EngineSignal = _pending.Any(sg => sg.ConfirmIndex == k);
             return c;

@@ -99,5 +99,19 @@ namespace FabioOrderflow.Core
         public decimal StairMinAdvance = 1.0m;               // [Assumed] after the break, price advanced >= 1 x avg range beyond the step
         public decimal GapMinRanges = 1.0m;                  // [Assumed] a gap is >= 1 x the average bar range from the prior close
         public int GapWindowMinutes = 90;                    // [Assumed] the gap trade belongs to the first 90 minutes
+
+        // ---- band squeeze, explosion rule, delta print, deep effort (DeepChartsModels.cs). Off until backtested ----
+        public bool EnableBandSqueeze = false;
+        public bool EnableExplosion = false;
+        public bool EnableDeltaPrint = false;
+        public bool EnableDeepEffort = false;
+        public int SqueezeBars = 6;                          // [Assumed] bars in a compression
+        public decimal SqueezeMaxRangeMult = 2.0m;           // [Assumed] their whole range <= 2 x the average single-bar range
+        public decimal ExplosionRangeMult = 2.0m;            // [Assumed] explosion bar range >= 2 x average
+        public decimal ExplosionDeltaMult = 1.5m;            // [Assumed] with delta >= 1.5 x average |delta| in its direction
+        public int ExplosionBalanceBars = 4;                 // [Assumed] out of a balance of 4 bars
+        public decimal DeltaPrintMult = 2.5m;                // [Assumed] a delta print is >= 2.5 x the average |delta|
+        public int DeepEffortBars = 12;                      // [Assumed] window for the path of least resistance (stated on 40-range charts)
+        public decimal DeepEffortRatio = 1.5m;               // [Assumed] one side moves price 1.5 x further per contract
     }
 }

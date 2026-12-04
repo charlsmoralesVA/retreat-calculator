@@ -21,7 +21,10 @@ namespace FabioOrderflow.Core
         public decimal BodyFraction, ClosePosition;           // close position: 0 = at the low, 1 = at the high
         public int BigBuys = -1, BigSells = -1;
         public bool HasFlow = true;
-        /// <summary>Switched-off models / zones whose rules are met (or one check short) on this candle: shown, never traded.</summary>
+        public string PathOfLeastResistance = "";   // "up" / "down" / "none" (deep effort reading over the last bars)
+        public decimal PathRatio;                    // price per contract of aggression, up / down
+        public bool InCompression;                   // the last SqueezeBars bars balance in a narrow range ("don't diddle in the middle")
+        /// <summary>Switched-off models / zones whose rules are met (all rules met) on this candle: shown, never traded.</summary>
         public List<SetupEvaluation> Watch;
         // footprint
         public decimal BarPoc, MaxAskPrice, MaxAskVolume, MaxBidPrice, MaxBidVolume;
@@ -70,7 +73,9 @@ namespace FabioOrderflow.Core
                     { "nearest_zone", NearestZone }, { "nearest_zone_price", NearestZonePrice }, { "nearest_zone_trade_side", NearestZoneSide },
                     { "distance_to_zone_ticks", R(NearestZoneTicks) },
                     { "nearest_level", NearestLevel }, { "nearest_level_price", NearestLevelPrice },
-                    { "approach", ApproachState }, { "approach_efficiency", R(ApproachEfficiency) } } },
+                    { "approach", ApproachState }, { "approach_efficiency", R(ApproachEfficiency) },
+                    { "path_of_least_resistance", PathOfLeastResistance }, { "path_efficiency_up_vs_down", R(PathRatio) },
+                    { "in_compression", InCompression } } },
                 { "engine_signal", EngineSignal }
             };
             if (!HasFlow) d["order_flow"] = "none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced)";
@@ -86,7 +91,7 @@ namespace FabioOrderflow.Core
                 d["model_watch"] = Watch.Select(w => (object)new Dictionary<string, object>
                 {
                     { "model", w.Model }, { "tag", w.Tag }, { "side", w.Side.ToString() }, { "level", w.Zone == null ? 0 : w.Zone.Price },
-                    { "status", w.AllRequiredMet ? "all rules met" : "one check short: " + w.Checks.First(x => x.Required && x.State != CheckState.Met).Name },
+                    { "status", "all rules met" },
                     { "entry", w.Entry }, { "stop", w.Stop }, { "target", w.Target }, { "rr", R(w.Rr) },
                     { "traded", false }, { "note", "switched off in the engine until backtested; your read decides" }
                 }).ToList();

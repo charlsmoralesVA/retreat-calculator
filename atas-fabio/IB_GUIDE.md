@@ -134,7 +134,7 @@ python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /
 
 ## Switching engine models on (after a backtest)
 
-The trend models (MomentumTrend, ReloadTrend, Trapped), the structure models (LockedValue, Stair, GapFill), the 3-month composition zones and the delta-level zones are
+The trend models (MomentumTrend, ReloadTrend, Trapped), the structure models (LockedValue, Stair, GapFill), the deep-charts models (BandSqueeze, Explosion, DeltaPrint, DeepEffort), the 3-month composition zones and the delta-level zones are
 off by default. Laya still sees them on every candle (`model_watch`). Once a backtest on real trade data supports them:
 
 ```bash

@@ -514,6 +514,7 @@ namespace FabioOrderflow.Tests
             BacktestTests.Run();
             TrendTests.Run();
             StructureTests.Run();
+            DeepChartsTests.Run();
             Console.WriteLine("\n{0} passed, {1} failed", T.Passed, T.Failed);
             return T.Failed == 0 ? 0 : 1;
         }

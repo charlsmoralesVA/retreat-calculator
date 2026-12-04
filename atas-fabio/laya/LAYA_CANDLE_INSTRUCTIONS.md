@@ -34,6 +34,8 @@ Each call gives you JSON:
 3. **Footprint.** `bid_share_at_low` / `ask_share_at_high`, `delta_at_low` / `delta_at_high`, where the bar's POC and
    max bid / ask sit. Heavy selling at the low that did not push price lower is sellers being absorbed; the mirror for
    buyers at the high.
+   `in_compression` = the last bars balance in a narrow range (don't trade in the middle of it);
+   `path_of_least_resistance` = the side that moves price further per contract of aggression (deep effort, on time bars).
 4. **Approach (reactor).** `approach` / `approach_efficiency`: a struggle into the level favours the fade; an
    effortless explosion into it does not. HVN / LVN between price and the level matter (price moves fast through an LVN).
 5. **The battle.** At a zone: has one side been absorbed (losing) and has the other entered aggressively in the body and
@@ -43,8 +45,9 @@ Each call gives you JSON:
    profiles), or `none`.
 7. **Missing order flow.** A candle with `order_flow: none` comes from 1-minute history: its delta, footprint and big
    trades are unknown, not zero. Use its price, range and volume only, and never call it balanced or absorbed.
-8. **Models on watch** (`model_watch`, when present): switched-off engine models (MomentumTrend, ReloadTrend, Trapped, LockedValue, Stair, GapFill,
-   3-month composition and delta-level zones) whose rules are met, or one check short, on this candle. They are never
+8. **Models on watch** (`model_watch`, when present): switched-off engine models (MomentumTrend, ReloadTrend, Trapped, LockedValue, Stair, GapFill, BandSqueeze, Explosion,
+   DeltaPrint, DeepEffort,
+   3-month composition and delta-level zones) whose rules are all met on this candle (the set-up the model would have taken). They are never
    traded by the engine. Check them against your skill's chapter for that model; if your read agrees you may `watch` or
    alert, and say the model by name.
 9. **The engine's checklist** (`engine_checklist`) is a second opinion, not the answer. Disagree when the tape says so.

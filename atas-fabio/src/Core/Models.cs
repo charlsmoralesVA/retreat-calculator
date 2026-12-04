@@ -110,6 +110,10 @@ namespace FabioOrderflow.Core
             new LockedValueModel(),
             new StairModel(),
             new GapFillModel(),
+            new BandSqueezeModel(),
+            new ExplosionModel(),
+            new DeltaPrintModel(),
+            new DeepEffortModel(),
         };
 
         public static SetupModel Find(string name)
