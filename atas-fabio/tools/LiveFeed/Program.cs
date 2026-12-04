@@ -124,6 +124,7 @@ namespace FabioOrderflow.LiveFeed
                 Func<string, string, string> get = (k, d) => opt.ContainsKey(k) ? opt[k] : d;
 
                 _p = new FabioParams { TickSize = decimal.Parse(get("--tick-size", "0.25"), Inv) };
+                _p.ApplyInstrument(get("--instrument", "ES"));       // NQ / MNQ tick distances; --settings below still win
                 var settingsErr = BarBacktest.ApplySettingsLine(_p, get("--settings", ""));
                 if (settingsErr != null) throw new ArgumentException("--settings: " + settingsErr);
                 var rth = get("--rth", "09:30-16:00").Split('-');

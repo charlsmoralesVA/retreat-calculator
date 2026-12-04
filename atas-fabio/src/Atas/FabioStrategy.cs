@@ -120,6 +120,7 @@ namespace FabioOrderflow.Atas
                 try
                 {
                     _feed.P.TickSize = InstrumentInfo.TickSize;
+                    if (bar == 0) _feed.P.ApplyInstrument(InstrumentInfo.Instrument);   // NQ / MNQ tick distances
                     var st = _feed.Process(GetCandle(bar), bar, CurrentBar, InstrumentInfo.TimeZoneOffset);
                     bool live = bar >= CurrentBar - 1;
                     var now = DateTime.UtcNow;

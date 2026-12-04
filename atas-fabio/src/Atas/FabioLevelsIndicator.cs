@@ -130,6 +130,7 @@ namespace FabioOrderflow.Atas
             {
                 if (bar == 0) DataSeries.ForEach(x => x.Clear());
                 _feed.P.TickSize = InstrumentInfo.TickSize;
+                    if (bar == 0) _feed.P.ApplyInstrument(InstrumentInfo.Instrument);   // NQ / MNQ tick distances
                 if (bar == 0) _feed.InstrumentName = InstrumentInfo.Instrument;
                 var st = _feed.Process(GetCandle(bar), bar, CurrentBar, InstrumentInfo.TimeZoneOffset);
 

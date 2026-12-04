@@ -361,6 +361,8 @@ namespace FabioOrderflow.Core
                 bool hadPrev = _reviews.TryGetValue(seq, out prev);
                 if (provisional && hadPrev && !IsTrue(prev, "provisional")) { error = null; return true; }   // the full read is already in
                 review["seq"] = seq;
+                review["bar_time"] = card.Time.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);   // for the scorecard
+                review["close"] = card.Close;
                 review["reviewed_utc"] = nowUtc;
                 if (card.PublishedUtc != default(DateTime))
                 {

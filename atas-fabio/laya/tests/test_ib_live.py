@@ -144,10 +144,32 @@ def main() -> int:
     ok(live_c and any(c["bar"].get("delta") not in (0, None) for c in live_c[-3:]), "the live candles have footprint and delta")
     ok(any(any(w["size"] >= 900 for w in (c.get("liquidity") or {}).get("bid_walls", [])) for c in candles),
        "the resting 900-lot bid wall is in the candle's book walls")
-    dva = [abs(c["bar"].get("delta_vs_avg") or 0) for c in live_c]
-    ok(dva and max(dva) < 15, f"delta vs average stays sane after the delta-less IB history (max {max(dva) if dva else 0:.1f}x)")
+    # delta vs average must be measured against the live candles only (the IB history has no delta): recompute it
+    # from the recorded live candles (previous 20 bars, the stats window) and compare with the cards
+    lb = [l.split("|")[0].split(",") for l in (tmp / "ES.live.bars").read_text().splitlines() if l.startswith("B,")]
+    lt = [x[1] for x in lb]
+    ld = [float(x[8]) for x in lb]
+    worst, checked = 0.0, 0
+    for c in live_c:
+        v = c["bar"].get("delta_vs_avg")
+        t = str(c.get("time", ""))[:19]
+        if v is None or t not in lt:
+            continue
+        i = lt.index(t)
+        prev = [abs(x) for x in ld[max(0, i - 20):i]]
+        if len(prev) < 5 or not sum(prev):
+            continue
+        exp = ld[i] / (sum(prev) / len(prev))
+        worst = max(worst, abs(v - exp) / max(1.0, abs(exp)))
+        checked += 1
+    ok(checked >= 5 and worst < 0.15, f"delta vs average is measured on live candles only, not diluted by the delta-less history "
+                                      f"({checked} candles checked, worst difference {worst * 100:.0f} %)")
     ok(all("order_flow" not in c for c in live_c), "live candles are not marked as missing order flow")
     rtext = (tmp / "runner.log").read_text()
+    sc = subprocess.run([sys.executable, str(HERE.parent / "scorecard.py"), "--product", "ES", "--dir", str(tmp)],
+                        capture_output=True, text=True, timeout=60)
+    ok(sc.returncode == 0 and "candles read" in sc.stdout and " 0 of " not in sc.stdout,
+       "the scorecard grades Laya's reads from the journal and the live candles")
     ok("after the close" in rtext and reviews, f"Laya read the candles as they closed ({len(reviews)} reviewed)")
     print("PASS" if fails == 0 else f"{fails} FAILED", f"(logs in {tmp})")
     return 1 if fails else 0

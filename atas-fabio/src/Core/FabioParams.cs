@@ -14,6 +14,38 @@ namespace FabioOrderflow.Core
     {
         // ---- instrument / session ----
         public decimal TickSize = 0.25m;
+
+        /// <summary>
+        /// The defaults in ticks (zone tolerance, stop buffer, footprint edge, ledge width) are sized for ES. NQ moves
+        /// about 4 times as many ticks as ES for the same move (5-minute ranges of ~80-100 ticks vs ~20-25), so they
+        /// are scaled by 4 for NQ / MNQ [Assumed], 2 for RTY / M2K. A micro contract's big-trade filter is 10 x the
+        /// full-size one (the same money) [Assumed]; Fabio's ~60-75 contracts refer to the full-size contract, and the
+        /// micro's tape is thin, so read the order flow of NQ even when you trade MNQ (the prices are the same).
+        /// Only settings still at their default are changed, so --set / --settings values win. Returns the scale used.
+        /// </summary>
+        public decimal ApplyInstrument(string instrument)
+        {
+            string root = Root(instrument);
+            decimal k = root == "NQ" || root == "MNQ" ? 4m : root == "RTY" || root == "M2K" ? 2m : 1m;
+            var d = new FabioParams();
+            if (k != 1m)
+            {
+                if (ZoneToleranceTicks == d.ZoneToleranceTicks) ZoneToleranceTicks = d.ZoneToleranceTicks * k;
+                if (StopBufferTicks == d.StopBufferTicks) StopBufferTicks = d.StopBufferTicks * k;
+                if (FootprintEdgeTicks == d.FootprintEdgeTicks) FootprintEdgeTicks = (int)(d.FootprintEdgeTicks * k);
+                if (LedgeTicks == d.LedgeTicks) LedgeTicks = (int)(d.LedgeTicks * k);
+            }
+            if ((root == "MNQ" || root == "MES" || root == "M2K" || root == "MYM") && BigTradeMin == d.BigTradeMin) BigTradeMin = d.BigTradeMin * 10;
+            return k;
+        }
+
+        /// <summary>Product root of a name like "NQ", "NQZ6", "MNQH7", "NQZ6.CME" (micros first).</summary>
+        public static string Root(string instrument)
+        {
+            string u = (instrument ?? "").Trim().ToUpperInvariant();
+            foreach (var r in new[] { "MNQ", "MES", "M2K", "MYM", "NQ", "ES", "RTY", "YM" }) if (u.StartsWith(r)) return r;
+            return u;
+        }
         public TimeSpan RthStart = new TimeSpan(9, 30, 0);   // [Stated] value areas come from the regular/cash session; the clock times are yours
         public TimeSpan RthEnd = new TimeSpan(16, 0, 0);
         public bool RthOnly = true;

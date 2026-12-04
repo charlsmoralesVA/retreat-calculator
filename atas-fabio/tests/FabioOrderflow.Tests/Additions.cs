@@ -15,6 +15,25 @@ namespace FabioOrderflow.Tests
             TestJsonAndBridge();
             TestMarketMap();
             TestNoFlowBaseline();
+            TestInstrumentPresets();
+        }
+
+        static void TestInstrumentPresets()
+        {
+            var es = new FabioParams(); es.ApplyInstrument("ESZ6");
+            T.Eq(6m, es.ZoneToleranceTicks, "ES keeps its tick distances");
+            var nq = new FabioParams(); T.Eq(4m, nq.ApplyInstrument("NQZ6"), "NQ scale 4");
+            T.Eq(24m, nq.ZoneToleranceTicks, "NQ zone tolerance 24 ticks (6 points)");
+            T.Eq(8m, nq.StopBufferTicks, "NQ stop buffer 8 ticks (2 points)");
+            T.Eq(8, nq.FootprintEdgeTicks, "NQ footprint edge 8 rows");
+            T.Eq(60, nq.BigTradeMin, "NQ big-trade filter stays 60 contracts");
+            nq.ApplyInstrument("NQ");
+            T.Eq(24m, nq.ZoneToleranceTicks, "applying twice does not scale twice");
+            var mnq = new FabioParams(); mnq.ApplyInstrument("MNQH7");
+            T.Eq(24m, mnq.ZoneToleranceTicks, "MNQ same distances as NQ");
+            T.Eq(600, mnq.BigTradeMin, "MNQ big trades = 10 x (same money as 60 NQ)");
+            var set = new FabioParams(); BarBacktest.ApplySettingsLine(set, "ZoneToleranceTicks=10"); set.ApplyInstrument("NQ");
+            T.Eq(10m, set.ZoneToleranceTicks, "an explicit setting is kept");
         }
 
         static void TestNoFlowBaseline()

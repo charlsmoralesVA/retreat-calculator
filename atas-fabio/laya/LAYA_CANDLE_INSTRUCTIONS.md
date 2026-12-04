@@ -45,6 +45,9 @@ Each call gives you JSON:
    profiles), or `none`.
 7. **Missing order flow.** A candle with `order_flow: none` comes from 1-minute history: its delta, footprint and big
    trades are unknown, not zero. Use its price, range and volume only, and never call it balanced or absorbed.
+   When `state.feed.source` names Interactive Brokers, every buyer / seller side was inferred from the bid and offer
+   (IB does not send the exchange's aggressor flag). Strong deltas, absorption at an extreme and big prints are
+   dependable; a small delta or a single imbalance row is not. Do not let a marginal footprint detail decide a set-up.
 8. **Models on watch** (`model_watch`, when present): switched-off engine models (MomentumTrend, ReloadTrend, Trapped, LockedValue, Stair, GapFill, BandSqueeze, Explosion,
    DeltaPrint, DeepEffort, IVB-1, IVB-2, VolumeLedge,
    3-month composition and delta-level zones) whose rules are all met on this candle (the set-up the model would have taken). They are never

@@ -285,6 +285,7 @@ COSTS (run, sweep)
                 Path.GetFileName(path), s.Bars.Count, s.Sessions, s.First, s.Last, s.Rolls.Count, s.Header.Synthetic ? "  ** SYNTHETIC **" : "", sw.Elapsed.TotalSeconds);
             if (s.Bars.Count == 0) throw new InvalidOperationException("no cash-session bars in that range");
             p.TickSize = s.Header.TickSize;
+            p.ApplyInstrument(s.Header.Instrument);              // NQ / MNQ tick distances (settings given with --set win)
             return s;
         }
 

@@ -58,6 +58,7 @@ if [ $DATABENTO = 1 ] || [ $IB = 1 ]; then
     dotnet build "$ROOT/tools/LiveFeed/LiveFeed.csproj" -c Release -o "$ROOT/out/live" --nologo -v q >/tmp/fabio-live-build.log 2>&1 || { echo "build failed: see /tmp/fabio-live-build.log"; exit 1; }
   fi
   PRODUCT="${LAYA_PRODUCT:-ES}"
+  case "$PRODUCT" in MNQ|MES|M2K|MYM) echo "Note: reading $PRODUCT's own order flow. Fabio's big-trade sizes and the battle of orders are read on the full-size contract, and a micro's tape is thin: run LAYA_PRODUCT=${PRODUCT#M} (same prices) and trade $PRODUCT." ;; esac
   TICK=0.25; case "$PRODUCT" in CL|MCL) TICK=0.01 ;; GC|MGC) TICK=0.10 ;; YM|MYM) TICK=1 ;; esac
   if [ $IB = 1 ]; then
     IBPORT="${LAYA_IB_PORT:-4001}"

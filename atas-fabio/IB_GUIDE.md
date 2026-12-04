@@ -39,6 +39,51 @@ Mac, read-only. Optional gamma levels come from FlashAlpha, set up the same way 
 too: set `LAYA_IB_PORT=7496`. For a paper login, use `LAYA_IB_PORT=4002`. For other products, set `LAYA_PRODUCT=NQ`
 (MES, MNQ, CL, GC also work).
 
+## Nasdaq: NQ and MNQ
+
+- Run Laya on **NQ** even when you trade **MNQ**: `LAYA_PRODUCT=NQ ./start-laya.sh --ib`. The prices are the same.
+  Fabio's big-trade size (about 60–75 contracts) refers to the full-size contract, and the micro's tape is thin and
+  mostly small orders. The same CME Real-Time (NP, L2) subscription covers both.
+- For NQ and MNQ the engine scales its tick distances by 4, because NQ moves about 4 times as many ticks as ES. That
+  sets zone tolerance to 24 ticks (6 points), stop buffer to 8 ticks (2 points), the footprint edge to 8 rows and the
+  ledge width to 16 ticks. These are Assumed values, and any value you set with `LAYA_ENGINE_SETTINGS` wins.
+- IB's book is 10 levels a side. On NQ that is only 2.5 points each way, so the heatmap shows the walls close to price.
+
+## Before you trust it: check the order flow (once, in your first week)
+
+IB does not send the exchange's buyer / seller flag, so `ib_live.py` infers it from the bid and offer at each trade.
+In a simulation this is right on 95–99 % of the volume when quotes and trades arrive in order. If IB's quote and trade
+streams drift a few milliseconds apart in a fast NQ market, the simulated accuracy falls to 70–85 %. Only your own
+connection can show which case you are in, so check it once against exchange-flagged trades for the same day:
+
+```bash
+# 1. run Laya on IB for one full session (it records data/live/NQ.live.bars)
+# 2. buy that day of NQ trades from Databento (pay as you go; the price is shown first, a few dollars for one day)
+DATABENTO_API_KEY=... python3 tools/databento_fetch.py --symbol NQ --start 2026-12-07 --end 2026-12-08 --buy
+./backtest.sh import --databento data/databento/NQ --instrument NQ --out data/NQ.check.bars.gz
+# 3. compare, candle by candle
+python3 tools/compare_flow.py data/live/NQ.live.bars data/NQ.check.bars.gz --day 2026-12-07 --rth
+```
+
+The comparison reports delta correlation, delta sign agreement, footprint agreement and big trades, then gives a
+verdict:
+
+- **good**: correlation of 0.90 or more and the sign right on 90 % or more of candles. Use IB as is.
+- **usable with care**: Laya already weighs small imbalances lightly on IB data.
+- **not reliable**: use a feed with the exchange's flag for live reads (Databento, or ATAS with Rithmic / CQG).
+
+## Laya's scorecard
+
+```bash
+python3 laya/scorecard.py --product NQ              # all recorded sessions;  --days 10 for the last 10
+```
+
+The scorecard covers three things. It shows how many candles Laya read and how fast. It grades each alert at the alert
+candle's close against a fixed 15 / 30-point bracket and the next hour, and compares that with the same bracket on
+every other candle as the baseline. It also plays out each engine set-up Laya approved or rejected with its own stop
+and target, which shows what her vetoes saved or missed. It reads only what was recorded live. Judge it after several
+weeks, not days.
+
 ## Every Fabio tool, and where it comes from
 
 | Fabio's tool | From IB | How |
@@ -116,7 +161,7 @@ trade.
 ## Checks
 
 ```bash
-~/laya-venv/bin/python laya/ib_live.py --check   # IB Gateway, the contract, trades, quotes and depth for 15 s
+~/laya-venv/bin/python laya/ib_live.py --check --product NQ   # IB Gateway, the contract, trades, quotes and depth for 15 s
 python3 laya/tests/test_ib_feeder.py      # the feeder against a simulated IB (classifier, replay, book, failures)
 python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /live heatmap, Laya reads (~2 min)
 ```
