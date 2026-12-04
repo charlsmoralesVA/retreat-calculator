@@ -16,7 +16,11 @@
   zones (`UseCompositionZones`). All off until backtested; with `ShadowModels` (on) Laya sees them in `model_watch`.
   **First job on the Mac:** compare each with its section of `brain/04_models_and_entries.md` and fix any rule or
   number that differs (say which in the commit).
-- Missing: locked value, stair, gap, the real IVB rules, delta print, deep effort. They live in `brain/04_models_and_entries.md` and
+- Structure models (`src/Core/StructureModels.cs`): **LockedValue** (opened outside prior value, accepted back inside,
+  traded to the other edge), **Stair** (trend in steps: retest of the last step's edge) and **GapFill** (unaccepted
+  opening gap traded to the prior close). SKILL.md only names them, so each is a reading in auction terms, tagged
+  [Assumed]: check the definition itself against `brain/04`, not just the numbers. Off until backtested.
+- Missing: the real IVB rules, band squeeze, explosion rule, delta print, deep effort. They live in `brain/04_models_and_entries.md` and
   `brain/03_order_flow_tools.md`, which only the Mac can read.
 
 ## Rules for each model

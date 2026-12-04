@@ -107,6 +107,9 @@ namespace FabioOrderflow.Core
             new MomentumTrendModel(),
             new ReloadTrendModel(),
             new TrappedTradersModel(),
+            new LockedValueModel(),
+            new StairModel(),
+            new GapFillModel(),
         };
 
         public static SetupModel Find(string name)

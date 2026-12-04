@@ -290,6 +290,7 @@ namespace FabioOrderflow.Core
             if (_p.UseCompositionZones) zones.AddRange(ZoneEngine.CompositionZones(_comp, _auction));
             if (_p.UseDeltaLevels) zones.AddRange(SessionDeltaLevels(price));
             if (_p.EnableReloadTrend) { var rz = ReloadZone(k < 0 ? _rth.Count - 1 : k, price); if (rz != null) zones.Add(rz); }
+            if (_p.EnableStair) { var sz = StairZone(k < 0 ? _rth.Count - 1 : k, price); if (sz != null) zones.Add(sz); }
             ib = InitialBalance.Compute(SessionBars(), _p.RthStart, _p.IbMinutes);
             if (_p.EnableIvb && ib.Complete && ib.Breakout == Side.Long)
                 zones.Add(new Zone { Kind = ZoneKind.IbHigh, Price = ib.High, Candidate = Side.Long, Label = "IB high (retest after breakout up)", Source = Provenance.Assumed });
@@ -298,14 +299,24 @@ namespace FabioOrderflow.Core
             return zones;
         }
 
+        private Side TrendNow()
+        {
+            string note;
+            var bias = BiasEngine.FinalBias(_narrative, _auction, _comp != null, out note);
+            return _location == ValueLocation.AcceptedAbove && bias != Bias.Bearish ? Side.Long
+                 : _location == ValueLocation.AcceptedBelow && bias != Bias.Bullish ? Side.Short : Side.None;
+        }
+
         private Zone ReloadZone(int k, decimal price)
         {
             if (k < _curFirst || k >= _rth.Count) return null;
-            string note;
-            var bias = BiasEngine.FinalBias(_narrative, _auction, _comp != null, out note);
-            Side t = _location == ValueLocation.AcceptedAbove && bias != Bias.Bearish ? Side.Long
-                   : _location == ValueLocation.AcceptedBelow && bias != Bias.Bullish ? Side.Short : Side.None;
-            return Trend.ReloadLevel(_rth, _rthLevels, _curFirst, k, t, price, _p);
+            return Trend.ReloadLevel(_rth, _rthLevels, _curFirst, k, TrendNow(), price, _p);
+        }
+
+        private Zone StairZone(int k, decimal price)
+        {
+            if (k < _curFirst || k >= _rth.Count) return null;
+            return Structure.StairStep(_rth, _curFirst, k, TrendNow(), price, _p);
         }
 
         private decimal VwapThrough(int k)
@@ -325,6 +336,7 @@ namespace FabioOrderflow.Core
             var res = new List<SetupEvaluation>();
             var extra = new List<Zone>();
             if (!_p.EnableReloadTrend) { var rz = ReloadZone(k, price); if (rz != null) extra.Add(rz); }
+            if (!_p.EnableStair) { var sz = StairZone(k, price); if (sz != null) extra.Add(sz); }
             if (!_p.UseCompositionZones) extra.AddRange(ZoneEngine.CompositionZones(_comp, _auction));
             if (!_p.UseDeltaLevels) extra.AddRange(SessionDeltaLevels(price));
             foreach (var m in ModelRegistry.All)

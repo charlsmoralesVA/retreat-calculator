@@ -88,5 +88,16 @@ namespace FabioOrderflow.Core
         public decimal MomentumRr = 1.0m;                    // [Stated] momentum model quoted ~1:1 (~75% win)
         public int ReloadMinLegBars = 3;                     // [Assumed] a trend leg of at least 3 bars before its reload level counts
         public int TrapLookback = 6;                         // [Assumed] "fresh extreme" = beyond the last 6 bars
+
+        // ---- locked-value, stair, gap (StructureModels.cs). Off until backtested and checked against brain/04 ----
+        public bool EnableLockedValue = false;
+        public bool EnableStair = false;
+        public bool EnableGap = false;
+        public int LockedAcceptBars = 2;                     // [Assumed] closes back inside prior value that lock it (same as AcceptanceBars)
+        public int StairStepBars = 4;                        // [Assumed] bars that form one step (a small balance)
+        public decimal StairMaxRangeMult = 1.5m;             // [Assumed] a step's whole range <= 1.5 x the average bar range
+        public decimal StairMinAdvance = 1.0m;               // [Assumed] after the break, price advanced >= 1 x avg range beyond the step
+        public decimal GapMinRanges = 1.0m;                  // [Assumed] a gap is >= 1 x the average bar range from the prior close
+        public int GapWindowMinutes = 90;                    // [Assumed] the gap trade belongs to the first 90 minutes
     }
 }

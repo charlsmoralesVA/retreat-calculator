@@ -72,7 +72,8 @@ Legend:
 | Deep-effort / best-effort algo, path of least resistance, range charts (40 / 80 range) | Range charts: **PLUS and up** | **No**; the engine is tested on 5-minute bars only | No |
 | Momentum and reload-trend models | All plans have the data | **Yes: `MomentumTrend` (~1:1, as quoted) and `ReloadTrend`**, off until backtested; align their Assumed numbers with `brain/04` on the Mac | Yes: in her reads, and `model_watch` on the card when their rules are met |
 | 3-month composition value edges as trade zones | All plans | **Yes** (`UseCompositionZones`, off until backtested) | Yes: `model_watch` |
-| Locked-value and stair models; band squeeze; explosion rule; volume ledge | All plans have the data | **Not yet**: the rules are in the new skill's `brain/04`, on the Mac | Yes, in her reads: she has the new skill |
+| Locked-value, stair and gap models | All plans have the data | **Yes: `LockedValue`, `Stair`, `GapFill`**, off until backtested. Built from the names in SKILL.md in auction terms (Assumed): check them against `brain/04` on the Mac | Yes: in her reads, and `model_watch` when their rules are met |
+| Band squeeze; explosion rule; volume ledge | All plans have the data | **Not yet**: the rules are in the new skill's `brain/04`, on the Mac | Yes, in her reads: she has the new skill |
 
 ## 3. Plans
 

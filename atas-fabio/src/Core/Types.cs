@@ -24,7 +24,7 @@ namespace FabioOrderflow.Core
     /// </summary>
     public enum Provenance { Stated, Principle, Assumed }
 
-    public enum ZoneKind { Vah, Val, Poc, DeltaLevel, IbHigh, IbLow, CompVah, CompVal, ReloadLevel, TrendPullback, TrapExtreme }
+    public enum ZoneKind { Vah, Val, Poc, DeltaLevel, IbHigh, IbLow, CompVah, CompVal, ReloadLevel, TrendPullback, TrapExtreme, StairStep, GapLevel, LockedValue }
     public enum ApproachState { Unknown, Struggle, Normal, Effortless }
 
     /// <summary>Volume traded at one price inside a bar. Bid = sells hitting the bid, Ask = buys lifting the offer.</summary>
