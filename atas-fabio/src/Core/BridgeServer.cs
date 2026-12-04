@@ -45,6 +45,12 @@ namespace FabioOrderflow.Core
         public string Url { get { return "http://localhost:" + _port + "/"; } }
         public string LastError { get; private set; }
 
+        /// <summary>
+        /// Extra read-only endpoints from the host (fabio-live: GET /live, the forming candle and the heatmap). Called on the
+        /// server's thread with the path and the query string; returns the JSON, or null for "not mine".
+        /// </summary>
+        public Func<string, System.Collections.Specialized.NameValueCollection, string> ExtraGet;
+
         public bool Start()
         {
             if (IsRunning) return true;
@@ -210,6 +216,12 @@ namespace FabioOrderflow.Core
 
             if (method == "GET" && path == "/journal")
                 return Json.Write(new Dictionary<string, object> { { "events", _bridge.Journal(Int(req.QueryString["limit"], 50)).Cast<object>().ToList() } });
+
+            if (method == "GET" && ExtraGet != null)
+            {
+                var extra = ExtraGet(path, req.QueryString);
+                if (extra != null) return extra;
+            }
 
             code = 404;
             return Err("unknown endpoint " + method + " " + path);

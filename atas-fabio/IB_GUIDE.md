@@ -1,0 +1,133 @@
+# Laya on live Interactive Brokers data (about $12–22 a month)
+
+Live CME futures data from your Interactive Brokers account feeds Fabio's engine on your Mac. It is the same engine as the
+ATAS and Databento versions. It builds every candle with its footprint, delta, absorption read, profile and order-book
+walls, and serves the same bridge on localhost:8766. Laya reads every closed candle. The dashboard shows the forming
+candle, its live footprint and a heatmap of the order book, refreshed 4 times a second.
+
+```
+IB Gateway (on your Mac, logged in) -- tick-by-tick trades + quotes + 10-level book --> laya/ib_live.py
+        --> fabio-live (engine, bridge :8766) --> dashboard http://localhost:8770  (heatmap, live candle, live footprint)
+                                              --> Laya reads every closed candle
+IB 1-minute bars (history, 3 months) --> laya/ib_history.py --> data/ES.ib.bars.gz (prior sessions, value areas)
+```
+
+## Setup (once)
+
+1. **IBKR account** (a cash or margin account with futures permission).
+2. **Market data.** Go to Client Portal > Settings > Market Data Subscriptions and register as a **non-professional**
+   subscriber. Then subscribe to:
+   - **CME Real-Time (NP, L2)**: about **$12.10 a month**. You need it for live trades and the 10-level book.
+   - **US Securities Snapshot and Futures Value Bundle**: about **$10 a month**. IB waives it in any month you pay
+     $30 or more in commissions.
+   - Also go to Settings > Account Settings > *Market Data API Acknowledgement* and accept it. Without it, the API gets
+     no live data.
+3. **IB Gateway** ([download, stable, macOS](https://www.interactivebrokers.com/en/trading/ibgateway-stable.php)). Log
+   in and choose *IB API*. Then go to Configure > Settings > API > Settings:
+   - socket port **4001** (4002 for a paper login)
+   - *Allow connections from localhost only*: **on**
+   - *Read-Only API*: **on**. Laya never sends orders.
+4. In Terminal:
+   ```bash
+   cd ~/fabio-orderflow/atas-fabio
+   ./setup-ib.sh            # installs ib_async, builds fabio-live, tests the data, downloads 3 months of history
+   ./start-laya.sh --ib     # Laya + dashboard on live IB data   (always on: ./laya-service.sh start --ib)
+   ```
+
+Laya never sees or stores your IB password. You log in to IB Gateway yourself, and Laya only connects to it on this
+Mac, read-only. Optional gamma levels come from FlashAlpha, set up the same way as in the Databento guide. TWS works
+too: set `LAYA_IB_PORT=7496`. For a paper login, use `LAYA_IB_PORT=4002`. For other products, set `LAYA_PRODUCT=NQ`
+(MES, MNQ, CL, GC also work).
+
+## Every Fabio tool, and where it comes from
+
+| Fabio's tool | From IB | How |
+|---|---|---|
+| Candles (5-minute) | tick-by-tick trades (`AllLast`) | built from every trade, **closed on the clock** 0.25 s after the boundary |
+| Footprint (bid × ask per price) | trades + the bid/ask at that instant (`BidAsk` tick-by-tick) | IB does not label the aggressor, so each trade is compared with the quote: at or above the offer means a buyer, at or below the bid means a seller, in between uses the tick rule. In a simulated market this was right on **99.2 %** of trades. Databento/Rithmic give the exchange's own flag (100 %) |
+| Delta, cumulative delta, delta at the high/low, imbalances, stacked imbalances | from the footprint | |
+| Absorption vs aggression (battle of orders) | from the footprint + candle | same engine as ATAS |
+| Big trades | trades | prints at or above the filter. Also drawn as rings on the heatmap |
+| Volume profile, POC, VAH/VAL, value-area shift, 3-month composition | trades + IB history | prior sessions come from IB 1-minute bars (see below) |
+| VWAP and bands, initial balance, overnight high/low, sniper (delta) levels | trades | |
+| **Heatmap** and order-book walls (pulled vs traded through) | market depth, 10 levels each side | refreshed every 100 ms and recorded once a second for the dashboard heatmap (45 minutes kept). ATAS shows deeper levels |
+| Gamma (call/put wall, flip, max pain) | FlashAlpha (optional) | context only. Fabio does not use gamma |
+| Orders | none | read-only. Approvals stay alerts that you execute |
+
+## The dashboard in real time
+
+- **Live panel** (it appears by itself with `--ib` or `--databento`):
+  - a heatmap of resting bids and asks over time, Bookmap style;
+  - the last price line, buy and sell volume dots, big-trade rings;
+  - VAH, POC, VAL and VWAP lines;
+  - 5, 15 or 45-minute windows.
+- **Chart:** the forming candle is drawn dashed ("now") and moves with every poll.
+- **Footprint:** the *Live* button shows the forming candle's footprint as it builds, with 3:1 diagonal imbalances.
+  Click a candle in the tape to look at a closed one.
+- **Refresh:** the engine rebuilds the live view every 100 ms and the dashboard asks for it every 250 ms. A trade
+  appears on screen within about a quarter of a second of reaching your Mac.
+
+## How fast, honestly
+
+| Step | Time |
+|---|---|
+| Trade at CME to your Mac through IB | usually well under a second. IB's feed is fast, but it is **not** a raw exchange feed like Databento or Rithmic: it groups quotes, and its trade times are only to the second, so Laya stamps the sub-second part when the trade arrives. The badge shows "under 1 s" |
+| Candle close | 0.25 s after the boundary (measured 0.26–0.27 s in the tests) |
+| Laya's verdict / full read | about 1 s / 3.5–5 s after the close (Sonnet, warm session) |
+| Dashboard | 4 updates a second |
+
+Laya reads each **closed** candle. One Claude call per tick is not possible. The engine and the dashboard see every
+trade.
+
+## History
+
+- `laya/ib_history.py` downloads 1-minute bars for the last 66 trading days (about 3 months). The first run takes
+  about 12 minutes, because IB limits history requests. After that it only fetches the new days, in seconds, every
+  time `start-laya.sh --ib` starts.
+- What this history is: IB gives open, high, low, close and volume per minute, not every trade. So each minute's volume
+  is spread evenly over its range. The prior-day POC, VAH, VAL and the composition come out close to the real ones.
+  The past candles have **no footprint or delta** (0).
+- Candles recorded live by fabio-live (`data/live/ES.live.bars`) have the real footprint and delta and take
+  precedence. After a few weeks of running, your recent history is fully real.
+- If you own `data/ES.bars.gz` (a Databento trade history import), it is used instead.
+- Rolls: the front month is the nearest contract until 8 days before expiry. Older bars are shifted by the measured
+  spread.
+- After a restart, the feed replays up to the last 30 minutes of trades from IB, so the forming candle is not lost.
+
+## IB's rules to know
+
+- **One market-data session at a time.** If you open live data in TWS or the IBKR mobile app on another device with
+  the same username, IB cuts this one off. The feed retries by itself. A second username for the phone avoids this.
+- **IB Gateway restarts once a day** (you choose the time in its settings) and asks for a **new login once a week**.
+  Laya waits and reconnects. Log in again when it asks.
+- IB allows 3 tick-by-tick subscriptions at once on a basic account. This uses 2 (trades and quotes) for one product.
+- The non-professional price applies only if you trade for yourself. A professional pays about $145 a month for CME L2.
+
+## Costs (check IB's pages before subscribing; prices change)
+
+| Item | Monthly |
+|---|---|
+| CME Real-Time (NP, L2) | about $12.10 |
+| US Securities Snapshot and Futures Value Bundle | about $10, waived with $30+ commissions that month |
+| IB Gateway, the API, history | free |
+| FlashAlpha gamma (optional) | about $63–79 (SPX needs a paid plan) |
+| **Total without gamma** | **about $12–22 a month** (vs about $199 for Databento) |
+
+## Checks
+
+```bash
+python3 laya/ib_live.py --check           # IB Gateway, the contract, trades, quotes and depth for 15 s
+python3 laya/tests/test_ib_feeder.py      # the feeder against a simulated IB (classifier, replay, book, failures)
+python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /live heatmap, Laya reads (~2 min)
+```
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `Cannot reach IB Gateway` / exit code 1 in `/tmp/fabio-live.log` | start IB Gateway and log in. Check that the port matches (4001 live, 4002 paper) |
+| `exit code 3`, "not subscribed" (354 / 10089) | subscribe to CME Real-Time (NP, L2) and accept the Market Data API Acknowledgement |
+| "no depth" warning (10092 / 2152) | the L2 part is missing. Trades, footprint and delta keep working, but there is no heatmap |
+| Data stops when you open the IBKR app | one market-data session per username (see above) |
+| Badge says "catching up" | the replay since the last candle is running |
+| "no trades for N s" | the market is closed (CME: Sunday 18:00 to Friday 17:00 New York, break 17:00–18:00) |

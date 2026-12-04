@@ -33,7 +33,12 @@ using FabioOrderflow.Core;
 //
 // Options: --instrument ES --tick-size 0.25 --minutes 5 --rth 09:30-16:00 --tz America/New_York --port 8766 --token X
 //          --timeout 90 --history FILE --cache-dir data/live --days 95 --close-grace-ms 250 --state-ms 250
-//          --quiet-seconds 20 --exit-when-feed-ends (tests)
+//          --quiet-seconds 20 --source "label shown on the dashboard" --live-ms 100 --heat-ms 1000 --heat-minutes 45
+//          --exit-when-feed-ends (tests)
+//
+// GET /live?after=<unix ms> (besides the bridge's own endpoints): the forming candle with its footprint ladder, the best
+// bid and offer, the big trades, and the heatmap: one column per --heat-ms with every resting level of the book and the
+// volume bought and sold at the offer and the bid in that interval. Rebuilt every --live-ms (100 ms).
 namespace FabioOrderflow.LiveFeed
 {
     internal static class Program
@@ -59,7 +64,15 @@ namespace FabioOrderflow.LiveFeed
             string _instrument = "ES";
             int _minutes = 5;
             TimeSpan _grace = TimeSpan.FromMilliseconds(250);
-            int _stateMs = 250, _quietSeconds = 20;
+            int _stateMs = 250, _quietSeconds = 20, _liveMs = 100, _heatMs = 1000, _heatMinutes = 45;
+            string _source = "Databento CME Globex (GLBX.MDP3): trades + MBP-10";
+
+            // real-time view for the dashboard (GET /live)
+            readonly object _heatLock = new object();
+            readonly List<Dictionary<string, object>> _heat = new List<Dictionary<string, object>>();
+            readonly List<object[]> _bigs = new List<object[]>();          // [unix ms, price, size, side]
+            decimal _hBuy, _hSell, _lastPx;
+            volatile string _liveJson = "{}";
             bool _exitWhenFeedEnds;
 
             LayaBridge _bridge;
@@ -118,6 +131,10 @@ namespace FabioOrderflow.LiveFeed
                 _grace = TimeSpan.FromMilliseconds(int.Parse(get("--close-grace-ms", "250"), Inv));
                 _stateMs = Math.Max(50, int.Parse(get("--state-ms", "250"), Inv));
                 _quietSeconds = int.Parse(get("--quiet-seconds", "20"), Inv);
+                _liveMs = Math.Max(50, int.Parse(get("--live-ms", "100"), Inv));
+                _heatMs = Math.Max(250, int.Parse(get("--heat-ms", "1000"), Inv));
+                _heatMinutes = Math.Max(1, int.Parse(get("--heat-minutes", "45"), Inv));
+                _source = get("--source", _source);
                 int days = int.Parse(get("--days", "95"), Inv);
                 string cacheDir = get("--cache-dir", "data/live");
                 Directory.CreateDirectory(cacheDir);
@@ -127,6 +144,7 @@ namespace FabioOrderflow.LiveFeed
                 _bridge.JournalPath = Path.Combine(cacheDir, "journal-" + _instrument + ".jsonl");
                 using (var server = new BridgeServer(_bridge, int.Parse(get("--port", "8766"), Inv), get("--token", "")))
                 {
+                    server.ExtraGet = LiveEndpoint;
                     if (!server.Start()) { Console.Error.WriteLine(server.LastError); return 1; }
                     Log("Bridge for Laya on " + server.Url + " (live feed; approval timeout " + _bridge.ApprovalTimeoutSeconds + " s)");
 
@@ -174,9 +192,13 @@ namespace FabioOrderflow.LiveFeed
                     File.WriteAllText(_cachePath, BarFile.HeaderText(new BarFileHeader
                     { Instrument = _instrument, TickSize = _p.TickSize, Minutes = _minutes, TimeZone = _zone.Id, Source = "databento-live" }));
                 }
+                // history fills what the live cache does not hold: before it, and after it (e.g. a day the Mac was off)
                 DateTime firstCache = cache.Count > 0 ? cache[0].Bar.Time : DateTime.MaxValue;
+                DateTime lastCache = cache.Count > 0 ? cache[cache.Count - 1].Bar.Time : DateTime.MinValue;
                 _bars.AddRange(hist.Where(b => b.Bar.Time < firstCache));
                 _bars.AddRange(cache);
+                _bars.AddRange(hist.Where(b => b.Bar.Time > lastCache && b.Bar.Time >= firstCache));
+                _bars.Sort((x, y) => x.Bar.Time.CompareTo(y.Bar.Time));
                 if (hist.Count > 0 && cache.Count > 0 && LastSymbol(historyPath) != FirstSymbol(_cachePath))
                     _feedNote = "history and live cache are on different contracts; older profiles may be off by the roll spread";
                 Rebuild();
@@ -282,6 +304,8 @@ namespace FabioOrderflow.LiveFeed
             void Loop()
             {
                 var nextState = DateTime.UtcNow;
+                var nextLive = DateTime.UtcNow;
+                var nextHeat = DateTime.UtcNow;
                 while (!_stop)
                 {
                     string line;
@@ -293,6 +317,8 @@ namespace FabioOrderflow.LiveFeed
                     if (_stop) break;
                     ClockClose();
                     if (DateTime.UtcNow >= nextState) { FormingUpdate(); PublishState(); nextState = DateTime.UtcNow.AddMilliseconds(_stateMs); }
+                    if (DateTime.UtcNow >= nextHeat) { HeatSample(); nextHeat = nextHeat.AddMilliseconds(_heatMs); if (nextHeat < DateTime.UtcNow) nextHeat = DateTime.UtcNow.AddMilliseconds(_heatMs); }
+                    if (DateTime.UtcNow >= nextLive) { BuildLive(); nextLive = DateTime.UtcNow.AddMilliseconds(_liveMs); }
                     if (_proc != null && _proc.HasExited && DateTime.UtcNow >= _restartAt)
                     {
                         _restartAt = DateTime.MaxValue; _restarts++;
@@ -368,6 +394,17 @@ namespace FabioOrderflow.LiveFeed
                     if (_lagMs < -1000 && !_skewWarned) { _skewWarned = true; Log("warning: trades are stamped ahead of this computer's clock; turn on 'Set time automatically' (candles close by the clock)"); }
                 }
                 if (tick.Time < _closedUntil) tick.Time = _closedUntil;       // a late trade of a closed candle counts in the next one
+                _lastPx = tick.Price;
+                if (_live)
+                {
+                    if (tick.Aggressor == Side.Long) _hBuy += tick.Volume; else if (tick.Aggressor == Side.Short) _hSell += tick.Volume;
+                    if (_agg.Big.IsBig(tick.Volume))
+                        lock (_heatLock)
+                        {
+                            _bigs.Add(new object[] { UnixMs(utc), tick.Price, tick.Volume, side });
+                            if (_bigs.Count > 400) _bigs.RemoveAt(0);
+                        }
+                }
                 foreach (var b in _agg.Add(tick)) CloseBar(b, false);
             }
 
@@ -465,6 +502,71 @@ namespace FabioOrderflow.LiveFeed
                 }
             }
 
+            static decimal UnixMs(DateTime utc) { return (decimal)(long)(utc - Epoch).TotalMilliseconds; }
+
+            /// <summary>One heatmap column: every resting level now, and what traded at the offer / bid since the last column.</summary>
+            void HeatSample()
+            {
+                if (!_live || !_book.HasData) { _hBuy = 0; _hSell = 0; return; }
+                var bids = new List<KeyValuePair<decimal, decimal>>(); var asks = new List<KeyValuePair<decimal, decimal>>();
+                _book.CopyTo(bids, asks);
+                Func<List<KeyValuePair<decimal, decimal>>, List<object>> lv = l => l.Select(kv => (object)new List<object> { kv.Key, kv.Value }).ToList();
+                var col = new Dictionary<string, object>
+                {
+                    { "t", UnixMs(DateTime.UtcNow) }, { "px", _lastPx }, { "b", lv(bids) }, { "a", lv(asks) }, { "bv", _hBuy }, { "sv", _hSell }
+                };
+                _hBuy = 0; _hSell = 0;
+                lock (_heatLock)
+                {
+                    _heat.Add(col);
+                    int max = _heatMinutes * 60000 / _heatMs;
+                    if (_heat.Count > max) _heat.RemoveRange(0, _heat.Count - max);
+                }
+            }
+
+            /// <summary>The forming candle with its footprint ladder, the best bid / offer and the feed status, for GET /live.</summary>
+            void BuildLive()
+            {
+                var now = DateTime.UtcNow;
+                var d = new Dictionary<string, object>
+                {
+                    { "t", UnixMs(now) }, { "source", _source }, { "contract", _feedSymbol }, { "live", _live }, { "last", _lastPx },
+                    { "lag_ms", double.IsNaN(_lagMs) ? null : (object)(decimal)Math.Round(_lagMs) }, { "tick", _p.TickSize },
+                    { "heat_ms", _heatMs }, { "candle_minutes", _minutes }
+                };
+                var bids = new List<KeyValuePair<decimal, decimal>>(); var asks = new List<KeyValuePair<decimal, decimal>>();
+                _book.CopyTo(bids, asks);
+                if (bids.Count > 0) { d["bid"] = bids[0].Key; d["bid_size"] = bids[0].Value; }
+                if (asks.Count > 0) { d["ask"] = asks[0].Key; d["ask_size"] = asks[0].Value; }
+                var cur = _agg == null ? null : _agg.Current();
+                if (cur != null)
+                {
+                    var b = cur.Bar;
+                    d["forming"] = new Dictionary<string, object>
+                    {
+                        { "time", b.Time }, { "open", b.Open }, { "high", b.High }, { "low", b.Low }, { "close", b.Close },
+                        { "volume", b.Volume }, { "delta", b.Delta }, { "big_buys", b.BigBuys }, { "big_sells", b.BigSells },
+                        { "closes_in_s", Math.Round((decimal)(ToUtc(b.Time.AddMinutes(_minutes)) - now).TotalSeconds, 1) },
+                        // footprint ladder, high to low: [price, sold at the bid, bought at the offer]
+                        { "rows", cur.Levels.OrderByDescending(l => l.Price).Select(l => (object)new List<object> { l.Price, decimal.Round(l.Bid, 2), decimal.Round(l.Ask, 2) }).ToList() }
+                    };
+                }
+                _liveJson = Json.Write(d);
+            }
+
+            string LiveEndpoint(string path, System.Collections.Specialized.NameValueCollection q)
+            {
+                if (path != "/live") return null;
+                decimal after; decimal.TryParse(q["after"] ?? "0", NumberStyles.Number, Inv, out after);
+                var d = Json.Parse(_liveJson) as Dictionary<string, object> ?? new Dictionary<string, object>();
+                lock (_heatLock)
+                {
+                    d["heat"] = _heat.Where(c => (decimal)c["t"] > after).Cast<object>().ToList();
+                    d["big_trades"] = _bigs.Where(x => (decimal)x[0] > after).Select(x => (object)x.ToList()).ToList();
+                }
+                return Json.Write(d);
+            }
+
             void PublishState()
             {
                 var lastBar = _bars.Count > 0 ? _bars[_bars.Count - 1].Bar.Time : (DateTime?)null;
@@ -476,7 +578,7 @@ namespace FabioOrderflow.LiveFeed
                 bool quiet = _live && _lastTradeUtc != DateTime.MinValue && (now - _lastTradeUtc).TotalSeconds > _quietSeconds;
                 var feed = new Dictionary<string, object>
                 {
-                    { "source", "Databento CME Globex (GLBX.MDP3): trades + MBP-10" },
+                    { "source", _source },
                     { "contract", _feedSymbol }, { "live", _live }, { "running", _proc != null && !_proc.HasExited },
                     { "last_trade_utc", _lastTradeUtc == DateTime.MinValue ? null : (object)_lastTradeUtc },
                     { "seconds_since_trade", _lastTradeUtc == DateTime.MinValue ? null : (object)Math.Round((decimal)(now - _lastTradeUtc).TotalSeconds, 1) },

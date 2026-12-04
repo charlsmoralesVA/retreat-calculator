@@ -84,6 +84,16 @@ namespace FabioOrderflow.Core
 
         public int Levels { get { lock (_lock) return _bids.Count + _asks.Count; } }
 
+        /// <summary>All resting levels now, bids high to low and asks low to high (for the heatmap).</summary>
+        public void CopyTo(List<KeyValuePair<decimal, decimal>> bids, List<KeyValuePair<decimal, decimal>> asks)
+        {
+            lock (_lock)
+            {
+                bids.AddRange(_bids.OrderByDescending(kv => kv.Key));
+                asks.AddRange(_asks.OrderBy(kv => kv.Key));
+            }
+        }
+
         public decimal SizeAt(decimal price, bool isAsk)
         {
             lock (_lock) { decimal v; return (isAsk ? _asks : _bids).TryGetValue(price, out v) ? v : 0; }

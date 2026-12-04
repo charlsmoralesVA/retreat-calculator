@@ -2,7 +2,7 @@
 
 > **Starting the ATAS trial? Follow [`SETUP_GUIDE.md`](SETUP_GUIDE.md)** - everything in order, from the Mac tools to the daily routine.
 > **Ready check (everything except ATAS): [`READY.md`](READY.md).**
-> **No ATAS: live CME data from Databento, gamma from FlashAlpha: [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md).**
+> **No ATAS: live CME data from Interactive Brokers (about $12–22 a month): [`IB_GUIDE.md`](IB_GUIDE.md), or from Databento (about $199): [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md). Gamma from FlashAlpha.**
 > **Dashboard:** `./start-laya.sh` -> http://localhost:8770 (Laya on every candle, plan, market map, set-ups, Ask Laya, backtests).
 > **Mac in one paste:** `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/charlsmoralesVA/retreat-calculator/main/atas-fabio/bootstrap-mac.sh)"`
 > **Which of Fabio's tools ATAS provides, and what Laya watches: [`FABIO_TOOLS.md`](FABIO_TOOLS.md).**
@@ -97,6 +97,7 @@ Setup on the Mac, costs and the staged go-live: **`laya/README.md`**. **Use a si
 | `app/` | Laya Tape Desk app source (`laya-desk.src.html` + `build_desk.py`), browser test `tests/desk_test.cjs` |
 | `tools/BridgeDemo/` | Practice feed for Laya without ATAS (same engine, same bridge) |
 | `tools/Backtest/`, `backtest.sh` | `fabio-backtest`: import Databento / CSV trades or an ATAS export, run, walk-forward sweep, HTML report (`BACKTEST_GUIDE.md`) |
+| `laya/ib_live.py`, `laya/ib_history.py`, `setup-ib.sh` | Interactive Brokers live feed (tick-by-tick trades, quotes, 10-level book) and 1-minute history for fabio-live (`IB_GUIDE.md`) |
 | `tools/databento_fetch.py` | Prices, buys and downloads CME trades from Databento for the backtest |
 | `laya/desk_server.py`, `start-laya.sh` | Local dashboard at http://localhost:8770: the desk, Laya's runner, Ask Laya, backtests (`app/tests/local_desk_test.cjs`) |
 | `src/Core/Models.cs`, `MODELS_GUIDE.md` | Fabio's models as switchable units (ZoneReaction, IVB); how to add the rest from the skill; `./backtest.sh models` compares them |

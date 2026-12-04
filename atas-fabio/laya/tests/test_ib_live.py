@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""
+The Interactive Brokers path end to end, without IB or Claude: ib_history.py and ib_live.py against the IB stand-in
+(laya/tests/fake_ib), fabio-live building the candles, and laya_runner.py with the fake Claude. 1-minute candles, about
+2 minutes.
+
+Checks: the IB history loads as prior sessions; the feed goes live; a candle closes on the clock within 1 s of its end;
+every candle has its footprint, delta and book walls; GET /live serves the forming candle with its footprint ladder,
+the heatmap columns (bids and asks) and the big trades, refreshed several times a second; Laya reads the candles.
+
+  python3 laya/tests/test_ib_live.py
+"""
+import gzip
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+from test_live_feed import build  # noqa: E402
+
+RUNNER = HERE.parent / "laya_runner.py"
+FAKE_CLAUDE = f"{sys.executable} {HERE / 'fake_claude.py'}"
+PORT = 18933
+fails = 0
+
+
+def ok(cond, what):
+    global fails
+    print(("  ok   " if cond else "  FAIL ") + what, flush=True)
+    fails += 0 if cond else 1
+
+
+def get(path):
+    with urllib.request.urlopen(f"http://localhost:{PORT}{path}", timeout=5) as r:
+        return json.loads(r.read().decode())
+
+
+def main() -> int:
+    print("IB live path: ib_history + ib_live (stand-in for IB Gateway) + fabio-live + Laya (fake Claude)")
+    dll = build()
+    tmp = Path(tempfile.mkdtemp(prefix="fabio-ib-test-"))
+    env = dict(os.environ, PYTHONPATH=str(HERE / "fake_ib"), PYTHONUNBUFFERED="1")
+
+    hist = tmp / "ES.ib.bars.gz"
+    h = subprocess.run([sys.executable, str(HERE.parent / "ib_history.py"), "--days", "4", "--pace", "0", "--out", str(hist)],
+                       capture_output=True, text=True, env=env, timeout=120)
+    lines = gzip.open(hist, "rt").read().splitlines() if hist.exists() else []
+    bars = [l for l in lines if l.startswith("B,")]
+    ok(h.returncode == 0 and len(bars) > 500, f"IB 1-minute history -> five-minute bar file ({len(bars)} bars)")
+    if h.returncode:
+        print(h.stdout, h.stderr)
+
+    cmd = ["dotnet", dll, "--port", str(PORT), "--minutes", "1", "--rth", "00:00-23:59", "--tz", "UTC", "--instrument", "ES",
+           "--cache-dir", str(tmp), "--history", str(hist), "--exit-when-feed-ends",
+           "--source", "Interactive Brokers (tick-by-tick + 10-level book)",
+           "--", sys.executable, str(HERE.parent / "ib_live.py"), "--product", "ES"]
+    live = subprocess.Popen(cmd, stdout=open(tmp / "live.log", "w"), stderr=subprocess.STDOUT,
+                            env=dict(env, FAKE_IB_RUN_SECONDS="80"), cwd=str(ROOT))
+    runner = None
+    seen = {"live": False, "rows": 0, "heat_b": 0, "heat_a": 0, "bigs": 0, "src": "", "polls": 0, "changes": 0,
+            "heat_px": 0, "incr": False}
+    candles, reviews, last_t = [], {}, None
+    try:
+        for _ in range(150):
+            try:
+                get("/health"); break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.2)
+        runner = subprocess.Popen([sys.executable, "-u", str(RUNNER), "--bridge", f"http://localhost:{PORT}", "--claude", FAKE_CLAUDE,
+                                   "--no-plan", "--max-seconds", "20"], stdout=open(tmp / "runner.log", "w"), stderr=subprocess.STDOUT,
+                                  env=dict(env, FAKE_CLAUDE_DELAY="0.05"))
+        after = 0
+        while live.poll() is None:
+            try:
+                st = get("/state")
+                seen["src"] = (st.get("feed") or {}).get("source", "") or seen["src"]
+                d = get("/live")
+                seen["polls"] += 1
+                seen["live"] |= bool(d.get("live"))
+                fc = d.get("forming") or d.get("candle") or {}
+                seen["rows"] = max(seen["rows"], len(fc.get("rows") or d.get("rows") or []))
+                if d.get("t") != last_t:
+                    seen["changes"] += 1
+                    last_t = d.get("t")
+                heat = d.get("heat") or []
+                for col in heat:
+                    seen["heat_b"] = max(seen["heat_b"], len(col.get("b") or []))
+                    seen["heat_a"] = max(seen["heat_a"], len(col.get("a") or []))
+                    seen["heat_px"] += 1 if col.get("px") else 0
+                if heat:
+                    after = heat[-1]["t"]
+                seen["bigs"] = max(seen["bigs"], len(d.get("big_trades") or []))
+                got = get("/candles?limit=50").get("candles", [])
+                if got:
+                    candles = got
+                for c in got:
+                    if c.get("laya_review"):
+                        reviews[c["seq"]] = c["laya_review"]
+                if after:
+                    inc = get(f"/live?after={after - 3000}").get("heat") or []
+                    seen["incr"] |= 0 < len(inc) < len(heat) and all(col["t"] > after - 3000 for col in inc)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.2)
+    finally:
+        if live.poll() is None:
+            live.kill()
+        if runner:
+            runner.terminate()
+            try:
+                runner.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                runner.kill()
+
+    text = (tmp / "live.log").read_text()
+    if os.environ.get("LIVE_SHOW"):
+        print(text)
+    ok("warmed with" in text or "history" in text.lower(), "fabio-live loaded the IB history")
+    ok("feed is LIVE" in text and seen["live"], "the IB feed switched from replay to real time")
+    ok("Interactive Brokers" in seen["src"], f"the bridge names the source ({seen['src']!r})")
+    clock = [l for l in text.splitlines() if "closed" in l and "(clock)" in l]
+    delays = []
+    for l in clock:
+        try:
+            delays.append(float(l.split(" closed ")[1].split(" s ")[0]))
+        except (IndexError, ValueError):
+            pass
+    ok(delays and max(delays) < 1.0, f"live candles closed on the clock within 1 s ({', '.join(f'{x:.2f}' for x in delays)} s)")
+    ok(seen["rows"] >= 3, f"/live: the forming candle's footprint ladder ({seen['rows']} price rows)")
+    ok(seen["heat_b"] >= 5 and seen["heat_a"] >= 5 and seen["heat_px"] > 0,
+       f"/live: heatmap columns with the resting bids and asks ({seen['heat_b']} bid / {seen['heat_a']} ask levels)")
+    ok(seen["incr"], "/live?after= returns only the new heat columns")
+    ok(seen["bigs"] >= 1, f"/live: big trades for the heatmap ({seen['bigs']})")
+    ok(seen["changes"] >= seen["polls"] * 0.6, f"/live changes on nearly every 200 ms poll ({seen['changes']}/{seen['polls']})")
+    live_c = [c for c in candles if c.get("footprint") and c["bar"].get("volume", 0) > 0]
+    ok(candles and len({c["time"] for c in candles}) == len(candles), f"candles, none twice ({len(candles)})")
+    ok(live_c and any(c["bar"].get("delta") not in (0, None) for c in live_c[-3:]), "the live candles have footprint and delta")
+    ok(any(any(w["size"] >= 900 for w in (c.get("liquidity") or {}).get("bid_walls", [])) for c in candles),
+       "the resting 900-lot bid wall is in the candle's book walls")
+    rtext = (tmp / "runner.log").read_text()
+    ok("after the close" in rtext and reviews, f"Laya read the candles as they closed ({len(reviews)} reviewed)")
+    print("PASS" if fails == 0 else f"{fails} FAILED", f"(logs in {tmp})")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

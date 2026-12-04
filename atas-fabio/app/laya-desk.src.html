@@ -74,7 +74,17 @@ button:disabled { opacity: .5; cursor: default }
 .panel > header { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line) }
 .panel > header h2 { margin: 0; font: 600 16px/1.1 var(--f-display); letter-spacing: .03em; text-transform: uppercase }
 .panel > header .muted { font-size: 12px }
-.side { display: flex; flex-direction: column; gap: 12px; min-width: 0 }
+.side, .main { display: flex; flex-direction: column; gap: 12px; min-width: 0 }
+
+/* live: heatmap, forming candle */
+.livebar { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 14px; font: 13px/1.3 var(--f-mono); font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--line) }
+.livebar b { font-weight: 600 } .livebar .pos { color: var(--buy) } .livebar .neg { color: var(--sell) }
+.heatwrap { position: relative; padding: 6px 10px 4px }
+.heatwrap canvas { display: block; width: 100%; height: 300px; border-radius: 4px; background: var(--panel-2) }
+.heatctl { display: flex; gap: 6px; align-items: center; padding: 0 14px 10px; font-size: 12px; color: var(--muted); flex-wrap: wrap }
+.heatctl button, .fpbtn { font: 600 11px/1 var(--f-body); padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer }
+.heatctl button[aria-pressed="true"], .fpbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent) }
+.heatctl .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px }
 
 /* chart */
 .chart { padding: 8px 10px 2px; overflow-x: auto }
@@ -173,6 +183,19 @@ button:disabled { opacity: .5; cursor: default }
   </section>
 
   <div class="grid">
+   <div class="main">
+    <section class="panel" id="livePanel" aria-labelledby="liveTitle" hidden>
+      <header><h2 id="liveTitle">Live order flow</h2><span class="muted" id="liveMeta">heatmap of the order book, trades, forming candle</span></header>
+      <div class="livebar" id="liveBar"></div>
+      <div class="heatwrap"><canvas id="heat" role="img" aria-label="Order book heatmap: resting bids and offers over time, with the traded price and the volume bought and sold"></canvas></div>
+      <div class="heatctl">
+        <span>Window</span>
+        <button type="button" data-win="5" aria-pressed="false">5 min</button><button type="button" data-win="15" aria-pressed="true">15 min</button><button type="button" data-win="45" aria-pressed="false">45 min</button>
+        <span style="margin-left:8px">brighter = more resting size ·</span>
+        <span><i class="sw" style="background: var(--buy)"></i>bought at the offer</span><span><i class="sw" style="background: var(--sell)"></i>sold at the bid</span>
+        <span>· ringed: big trades · line: last price</span>
+      </div>
+    </section>
     <section class="panel" aria-labelledby="tapeTitle">
       <header><h2 id="tapeTitle">The tape, candle by candle</h2><span class="muted" id="tapeMeta"></span></header>
       <div class="chart"><svg id="chart" viewBox="0 0 800 230" role="img" aria-label="Recent candles with the prior value area, VWAP and Laya's alerts"></svg></div>
@@ -184,6 +207,7 @@ button:disabled { opacity: .5; cursor: default }
       </div>
       <ol class="tape" id="tape"></ol>
     </section>
+   </div>
 
     <div class="side">
       <section class="panel" aria-labelledby="planTitle">
@@ -214,7 +238,7 @@ button:disabled { opacity: .5; cursor: default }
       </section>
 
       <section class="panel" aria-labelledby="fpTitle">
-        <header><h2 id="fpTitle">Footprint</h2><span class="muted" id="fpFor">bid × ask per price, selected candle</span></header>
+        <header><h2 id="fpTitle">Footprint</h2><span class="muted" id="fpFor">bid × ask per price, selected candle</span><button type="button" class="fpbtn" id="fpLive" aria-pressed="false" hidden>Live candle</button></header>
         <div class="fp" id="footprint"><p class="muted">Pick a candle in the tape.</p></div>
       </section>
 
@@ -241,7 +265,7 @@ button:disabled { opacity: .5; cursor: default }
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var EX = JSON.parse($("example-data").textContent);
-  var S = { mode: "starting", desktop: null, sample: null, state: null, candles: [], setups: [], plan: null, selected: null,
+  var S = { live: null, heat: [], heatWin: 15, fpLive: false, liveOn: false, liveTry: 0, mode: "starting", desktop: null, sample: null, state: null, candles: [], setups: [], plan: null, selected: null,
             proc: null, log: [], polling: false, lastAlertSeq: null, seenSetups: {}, seenDecided: {}, askCtl: null,
             local: null, runAfter: 0, seenAt: {} };
 
@@ -286,7 +310,7 @@ button:disabled { opacity: .5; cursor: default }
     var bt = el("button", null, "Backtests"); bt.type = "button"; bt.id = "backtestsBtn";
     bt.onclick = function () { window.open("/reports/", "_blank", "noopener"); };
     $("settingsBtn").parentNode.insertBefore(bt, $("settingsBtn"));
-    render(); poll(); pollRunner();
+    render(); poll(); pollRunner(); pollLive();
   }
   function pollRunner() {
     if (!S.local) return;
@@ -459,13 +483,14 @@ button:disabled { opacity: .5; cursor: default }
     var fd = st.feed;
     $("feedPill").hidden = !fd;
     if (fd) {
-      var fc = fd.forming_candle, txt = "Databento " + (fd.contract || "") + (fd.live ? " live" : " catching up");
-      if (fd.live && fd.lag_ms != null) txt += " · " + Math.max(0, Math.round(fd.lag_ms)) + " ms";
+      var feedName = /Interactive Brokers/.test(fd.source || "") ? "IB" : /Databento/.test(fd.source || "") ? "Databento" : "Feed";
+      var fc = fd.forming_candle, txt = feedName + " " + (fd.contract || "") + (fd.live ? " live" : " catching up");
+      if (fd.live && fd.lag_ms != null) txt += feedName === "IB" && fd.lag_ms < 1000 ? " · <1 s" : " · " + Math.max(0, Math.round(fd.lag_ms)) + " ms";
       if (fd.live && fc && fc.closes_in_s != null) txt += " · candle closes in " + Math.max(0, Math.round(fc.closes_in_s)) + " s";
       if (fd.quiet) txt += " · no trades for " + Math.round(fd.seconds_since_trade) + " s";
       if (fd.error) txt += " · " + fd.error;
       setPill("feedPill", "feedText", fd.live && !fd.quiet && !fd.error ? "on" : fd.error ? "off" : "wait", txt);
-      $("feedPill").title = "Live data: Databento CME Globex. " + (fd.close_delay_s_median != null ? "Candles close " + fd.close_delay_s_median + " s after their end (median). " : "") + (fd.note || "");
+      $("feedPill").title = "Live data: " + (fd.source || "") + ". " + (fd.close_delay_s_median != null ? "Candles close " + fd.close_delay_s_median + " s after their end (median). " : "") + (fd.note || "");
     }
     $("sBias").textContent = b.final || "-";
     $("sBias").style.color = b.final === "Bullish" ? "var(--buy)" : b.final === "Bearish" ? "var(--sell)" : "";
@@ -478,7 +503,8 @@ button:disabled { opacity: .5; cursor: default }
     if (!S.selected && S.candles.length) S.selected = S.candles[S.candles.length - 1].seq;
     renderChart(); renderTape(); renderSetups(); renderPlan(); renderMap();
     var sel = selectedCandle(); $("askFor").textContent = sel ? "about the " + hhmm(sel.time) + " candle" : "about the selected candle";
-    renderFootprint(sel);
+    if (S.fpLive && S.live && S.live.forming) renderLiveFootprint(); else renderFootprint(sel);
+    $("fpLive").setAttribute("aria-pressed", String(!!S.fpLive));
     fillOptionsForm();
   }
 
@@ -578,7 +604,7 @@ button:disabled { opacity: .5; cursor: default }
         rd.appendChild(el("span", "zone", "Book: " + parts.concat(gone).join(" · ")));
       }
       li.appendChild(rd);
-      var pick = function () { S.selected = c.seq; render(); };
+      var pick = function () { S.selected = c.seq; S.fpLive = false; render(); };
       li.addEventListener("click", pick);
       li.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
       ol.appendChild(li);
@@ -669,10 +695,146 @@ button:disabled { opacity: .5; cursor: default }
     if (!body.firstChild) row("Status", "Waiting for the engine's first full session.");
   }
 
+  // ------------------------------------------------------------------ live: forming candle, footprint, heatmap (fabio-live's GET /live)
+  // Polled 4 times a second; only exists with the live feeds (IB or Databento), not with ATAS or the example data.
+  function pollLive() {
+    if (S.mode !== "live" || S.livePolling) return;
+    S.livePolling = true;
+    var after = S.heat.length ? S.heat[S.heat.length - 1].t : 0;
+    curl("/live?after=" + after).then(function (d) {
+      if (!d || d.t == null) throw new Error("no live endpoint");
+      S.live = d; S.liveOn = true; S.liveTry = 0;
+      if (d.heat && d.heat.length) { S.heat = S.heat.concat(d.heat); if (S.heat.length > 2800) S.heat = S.heat.slice(-2800); }
+      if (d.big_trades && d.big_trades.length) { S.bigs = (S.bigs || []).concat(d.big_trades).slice(-400); }
+      if (!S.liveShown) { S.liveShown = true; $("livePanel").hidden = false; $("fpLive").hidden = false; if (!S.fpTouched) S.fpLive = true; }
+      renderLive();
+    }).catch(function () {
+      S.liveTry++;
+      if (S.liveOn && S.liveTry > 8) { S.liveOn = false; }
+    }).then(function () {
+      S.livePolling = false;
+      setTimeout(pollLive, S.liveOn || S.liveTry < 3 ? 250 : 15000);   // ATAS / no live feed: look again every 15 s
+    });
+  }
+
+  function renderLive() {
+    var d = S.live; if (!d) return;
+    var f = d.forming, bar = $("liveBar"); bar.textContent = "";
+    var add = function (text, cls) { var e = el("span", cls, text); bar.appendChild(e); return e; };
+    add((d.contract || "") + "  " + fmt(d.last)).style.fontWeight = "600";
+    if (d.bid != null && d.ask != null) add("bid " + fmt(d.bid) + " × " + fmt(d.bid_size, 0) + "  |  " + fmt(d.ask) + " × " + fmt(d.ask_size, 0) + " offer");
+    if (f) {
+      add("candle " + hhmm(f.time) + "  O " + fmt(f.open) + " H " + fmt(f.high) + " L " + fmt(f.low) + " C " + fmt(f.close));
+      add("Δ " + (f.delta > 0 ? "+" : "") + fmt(f.delta, 0), f.delta >= 0 ? "pos" : "neg");
+      add("vol " + fmt(f.volume, 0) + (f.big_buys || f.big_sells ? "  big " + f.big_buys + "↑ " + f.big_sells + "↓" : ""));
+      add("closes in " + Math.max(0, Math.round(f.closes_in_s)) + " s");
+    }
+    var ib = /Interactive Brokers/.test(d.source || ""), lag = d.lag_ms == null ? "" : ib && d.lag_ms < 1000 ? " · under 1 s behind the exchange"
+      : " · " + Math.max(0, Math.round(d.lag_ms)) + " ms behind the exchange";
+    $("liveMeta").textContent = (d.live ? "real time" : "catching up") + lag + " · " + (d.source || "");
+    renderHeat(); renderChart();
+    if (S.fpLive) renderLiveFootprint();
+  }
+
+  /** The forming candle's footprint, in the same table as the closed candles (diagonal imbalances 3:1 computed here). */
+  function renderLiveFootprint() {
+    var f = S.live && S.live.forming, box = $("footprint");
+    if (!f || !f.rows) return;
+    var tick = S.live.tick || 0.25, rows = f.rows, bid = {}, ask = {}, poc = null, best = -1;
+    rows.forEach(function (r) { var k = Number(r[0]).toFixed(2); bid[k] = r[1]; ask[k] = r[2]; if (r[1] + r[2] > best) { best = r[1] + r[2]; poc = r[0]; } });
+    $("fpFor").textContent = "bid × ask per price, live " + hhmm(f.time) + " candle (updates 4× a second)";
+    box.textContent = "";
+    var t = el("table"), hd = el("tr");
+    ["Bid (sells)", "Price", "Ask (buys)", "Δ"].forEach(function (h) { hd.appendChild(el("td", "px", h)); });
+    t.appendChild(hd);
+    rows.forEach(function (r) {
+      var p = Number(r[0]), below = (p - tick).toFixed(2), above = (p + tick).toFixed(2);
+      var buyImb = r[2] > 0 && r[2] >= 3 * (bid[below] || 0) && bid[below] != null;
+      var sellImb = r[1] > 0 && r[1] >= 3 * (ask[above] || 0) && ask[above] != null;
+      var tr = el("tr", p === Number(poc) ? "poc" : null), dl = r[2] - r[1];
+      tr.appendChild(el("td", sellImb ? "imb-s" : null, fmt(r[1], 0)));
+      tr.appendChild(el("td", "px", fmt(p)));
+      tr.appendChild(el("td", buyImb ? "imb-b" : null, fmt(r[2], 0)));
+      tr.appendChild(el("td", dl >= 0 ? "pos" : "neg", (dl > 0 ? "+" : "") + fmt(dl, 0)));
+      t.appendChild(tr);
+    });
+    box.appendChild(t);
+    box.appendChild(el("p", "muted", "forming candle · Δ " + (f.delta > 0 ? "+" : "") + fmt(f.delta, 0) + " · highlighted: diagonal imbalance ≥ 3:1 · gold price: POC so far"));
+  }
+
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888"; }
+
+  /** Bookmap-style heatmap: one column per second, every resting level coloured by size; trades as dots on the price line. */
+  function renderHeat() {
+    var cv = $("heat"); if (!cv || $("livePanel").hidden) return;
+    var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    var g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    var tick = (S.live && S.live.tick) || 0.25, now = (S.live && S.live.t) || Date.now(), span = S.heatWin * 60000;
+    var cols = S.heat.filter(function (c) { return c.t >= now - span; });
+    if (cols.length) span = Math.max(60000, Math.min(span, now - cols[0].t + 2000));   // fill the width until the window is full
+    if (!cols.length) { g.fillStyle = cssVar("--muted"); g.font = "12px " + cssVar("--f-body"); g.fillText("Waiting for the order book ...", 12, 20); return; }
+    var lo = Infinity, hi = -Infinity, sizes = [];
+    cols.forEach(function (c) { if (c.px) { lo = Math.min(lo, c.px); hi = Math.max(hi, c.px); } });
+    var last = cols[cols.length - 1];
+    (last.b || []).concat(last.a || []).forEach(function (l) { lo = Math.min(lo, l[0]); hi = Math.max(hi, l[0]); });
+    if (!isFinite(lo)) return;
+    lo -= 2 * tick; hi += 2 * tick;
+    var R = 64, plotW = W - R, rows = Math.round((hi - lo) / tick) + 1, rh = H / rows;
+    var x = function (t) { return (t - (now - span)) / span * plotW; }, y = function (p) { return (hi - p) / tick * rh; };
+    cols.forEach(function (c) { (c.b || []).concat(c.a || []).forEach(function (l) { sizes.push(l[1]); }); });
+    sizes.sort(function (a, b) { return a - b; });
+    var top = sizes[Math.floor(sizes.length * 0.97)] || 1, cw = Math.max(1, plotW / (span / ((S.live && S.live.heat_ms) || 1000)) + 0.5);
+    var bidC = cssVar("--watch"), askC = cssVar("--accent");
+    cols.forEach(function (c) {
+      var cx = x(c.t);
+      g.fillStyle = bidC; (c.b || []).forEach(function (l) { g.globalAlpha = Math.min(1, Math.pow(l[1] / top, 0.6)) * 0.9; g.fillRect(cx, y(l[0]) - rh / 2, cw, rh); });
+      g.fillStyle = askC; (c.a || []).forEach(function (l) { g.globalAlpha = Math.min(1, Math.pow(l[1] / top, 0.6)) * 0.9; g.fillRect(cx, y(l[0]) - rh / 2, cw, rh); });
+    });
+    g.globalAlpha = 1;
+    // levels from the engine: prior value area, VWAP
+    var st = S.state || {}, pr = st.prior_session || {};
+    [[pr.vah, "--sell", "VAH"], [pr.poc, "--accent", "POC"], [pr.val, "--buy", "VAL"], [st.session_vwap, "--watch", "VWAP"]].forEach(function (lv) {
+      if (!lv[0] || lv[0] < lo || lv[0] > hi) return;
+      g.strokeStyle = cssVar(lv[1]); g.setLineDash([4, 3]); g.beginPath(); g.moveTo(0, y(lv[0])); g.lineTo(plotW, y(lv[0])); g.stroke(); g.setLineDash([]);
+      g.fillStyle = cssVar(lv[1]); g.font = "10px " + cssVar("--f-mono"); g.fillText(lv[2], 4, y(lv[0]) - 3);
+    });
+    // last price line and the volume traded each second (bigger dot = more volume; colour = who was more aggressive)
+    g.strokeStyle = cssVar("--ink"); g.lineWidth = 1.5; g.beginPath();
+    cols.forEach(function (c, i) { if (!c.px) return; var px = x(c.t) + cw / 2; if (i === 0) g.moveTo(px, y(c.px)); else g.lineTo(px, y(c.px)); });
+    g.stroke(); g.lineWidth = 1;
+    var vmax = 1; cols.forEach(function (c) { vmax = Math.max(vmax, (c.bv || 0) + (c.sv || 0)); });
+    cols.forEach(function (c) {
+      var v = (c.bv || 0) + (c.sv || 0); if (!v || !c.px) return;
+      g.globalAlpha = 0.75; g.fillStyle = cssVar(c.bv >= c.sv ? "--buy" : "--sell");
+      g.beginPath(); g.arc(x(c.t) + cw / 2, y(c.px), 1.5 + 7 * Math.sqrt(v / vmax), 0, Math.PI * 2); g.fill();
+    });
+    g.globalAlpha = 1;
+    (S.bigs || []).forEach(function (b) {
+      if (b[0] < now - span) return;
+      g.strokeStyle = cssVar(b[3] === "B" ? "--buy" : b[3] === "A" ? "--sell" : "--muted"); g.lineWidth = 2;
+      g.beginPath(); g.arc(x(b[0]), y(b[1]), 5 + Math.min(10, Math.sqrt(b[2]) / 2), 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
+    });
+    // price axis with the current bid / offer
+    g.fillStyle = cssVar("--panel"); g.fillRect(plotW, 0, R, H);
+    g.font = "11px " + cssVar("--f-mono"); g.fillStyle = cssVar("--muted");
+    var every = Math.max(1, Math.ceil(16 / rh));
+    for (var p = Math.ceil(lo / (tick * every)) * tick * every; p <= hi; p += tick * every) g.fillText(fmt(p), plotW + 6, y(p) + 4);
+    if (S.live.bid != null) { g.fillStyle = cssVar("--watch"); g.fillRect(plotW, y(S.live.bid) - 7, R, 14); g.fillStyle = cssVar("--panel"); g.fillText(fmt(S.live.bid), plotW + 6, y(S.live.bid) + 4); }
+    if (S.live.ask != null) { g.fillStyle = cssVar("--accent"); g.fillRect(plotW, y(S.live.ask) - 7, R, 14); g.fillStyle = cssVar("--panel"); g.fillText(fmt(S.live.ask), plotW + 6, y(S.live.ask) + 4); }
+  }
+
   function renderChart() {
     var svg = $("chart"), W = 800, H = 230, P = { l: 8, r: 60, t: 12, b: 18 };
     while (svg.firstChild) svg.removeChild(svg.firstChild);
-    var cs = S.candles.slice(-40); if (!cs.length) return;
+    var cs = S.candles.slice(-40);
+    var fm = S.live && S.live.forming;
+    if (fm && (!cs.length || String(fm.time) > String(cs[cs.length - 1].time))) {
+      cs = cs.slice(-39).concat([{ seq: "live", time: fm.time, forming: true, context: cs.length ? cs[cs.length - 1].context : {},
+        bar: { open: fm.open, high: fm.high, low: fm.low, close: fm.close } }]);
+    }
+    if (!cs.length) return;
     var ctx = (cs[cs.length - 1].context) || {};
     var lo = Infinity, hi = -Infinity;
     cs.forEach(function (c) { lo = Math.min(lo, c.bar.low); hi = Math.max(hi, c.bar.high); });
@@ -707,7 +869,9 @@ button:disabled { opacity: .5; cursor: default }
       var x = P.l + step * i + step / 2, up = c.bar.close >= c.bar.open, col = up ? "var(--buy)" : "var(--sell)";
       mk("line", { x1: x, x2: x, y1: y(c.bar.high), y2: y(c.bar.low), stroke: col, "stroke-width": 1 });
       var top = y(Math.max(c.bar.open, c.bar.close)), h = Math.max(1.5, Math.abs(y(c.bar.open) - y(c.bar.close)));
-      mk("rect", { x: x - bw / 2, y: top, width: bw, height: h, fill: up ? "var(--buy)" : "var(--sell)", opacity: c.seq === S.selected ? 1 : 0.75, rx: 1 });
+      if (c.forming) mk("rect", { x: x - bw / 2, y: top, width: bw, height: h, fill: "var(--panel)", stroke: col, "stroke-width": 1.5, "stroke-dasharray": "3 2", rx: 1 });
+      else mk("rect", { x: x - bw / 2, y: top, width: bw, height: h, fill: up ? "var(--buy)" : "var(--sell)", opacity: c.seq === S.selected ? 1 : 0.75, rx: 1 });
+      if (c.forming) { var tf = mk("text", { x: x, y: Math.max(10, y(c.bar.high) - 5), fill: "var(--muted)", "font-size": 10, "text-anchor": "middle" }); tf.textContent = "now"; }
       var r = c.laya_review;
       if (r && /^alert_long/.test(r.action)) { var t1 = mk("text", { x: x, y: Math.min(H - 4, y(c.bar.low) + 14), fill: "var(--buy)", "font-size": 12, "text-anchor": "middle" }); t1.textContent = "▲"; }
       if (r && /^alert_short/.test(r.action)) { var t2 = mk("text", { x: x, y: Math.max(10, y(c.bar.high) - 5), fill: "var(--sell)", "font-size": 12, "text-anchor": "middle" }); t2.textContent = "▼"; }
@@ -770,6 +934,15 @@ button:disabled { opacity: .5; cursor: default }
   $("askBtn").onclick = ask;
   $("optSave").onclick = saveOptions;
   $("stopAsk").onclick = function () { if (S.askCtl) S.askCtl.abort(); };
+  $("fpLive").onclick = function () { S.fpLive = !S.fpLive; S.fpTouched = true; render(); };
+  Array.prototype.forEach.call(document.querySelectorAll(".heatctl button[data-win]"), function (b) {
+    b.onclick = function () {
+      S.heatWin = +b.dataset.win;
+      Array.prototype.forEach.call(document.querySelectorAll(".heatctl button[data-win]"), function (o) { o.setAttribute("aria-pressed", String(o === b)); });
+      renderHeat();
+    };
+  });
+  window.addEventListener("resize", function () { if (S.liveShown) renderHeat(); });
   showExample();                                   // complete at rest: the example renders before any capability answers
   if (/^https?:$/.test(location.protocol) && /^(localhost|127\.0\.0\.1)$/.test(location.hostname))
     localFetch("/local/info").then(function (info) { if (info && info.local) startLocal(info); }).catch(function () {});
@@ -783,7 +956,7 @@ button:disabled { opacity: .5; cursor: default }
       $("exampleBanner").hidden = true;
       $("console").textContent = "Laya is off duty. Start her once the bridge shows connected.";
       d.window.setOptions({ titleBarStyle: "hiddenInset", dragHeight: 56, width: 1280, height: 860, minWidth: 760, minHeight: 560 }).catch(function () {});
-      render(); updateTray(); poll();
+      render(); updateTray(); poll(); pollLive();
       window.addEventListener("beforeunload", function () { if (S.proc) S.proc.kill("SIGTERM").catch(function () {}); });
     } else if (d && d.install) {
       d.install.state().then(function (st) {
