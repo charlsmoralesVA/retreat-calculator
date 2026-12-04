@@ -2,6 +2,7 @@
 
 > **Starting the ATAS trial? Follow [`SETUP_GUIDE.md`](SETUP_GUIDE.md)** - everything in order, from the Mac tools to the daily routine.
 > **Ready check (everything except ATAS): [`READY.md`](READY.md).**
+> **No ATAS: live CME data from Databento, gamma from FlashAlpha: [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md).**
 > **Dashboard:** `./start-laya.sh` -> http://localhost:8770 (Laya on every candle, plan, market map, set-ups, Ask Laya, backtests).
 > **Mac in one paste:** `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/charlsmoralesVA/retreat-calculator/main/atas-fabio/bootstrap-mac.sh)"`
 > **Which of Fabio's tools ATAS provides, and what Laya watches: [`FABIO_TOOLS.md`](FABIO_TOOLS.md).**

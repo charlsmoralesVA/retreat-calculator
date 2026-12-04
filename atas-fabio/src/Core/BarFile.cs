@@ -92,6 +92,31 @@ namespace FabioOrderflow.Core
 
             public void Write(BarRecord rec)
             {
+                _w.WriteLine(Line(rec, _tick));
+                Count++;
+            }
+
+            public void Dispose()
+            {
+                _w.Flush(); _w.Dispose();
+            }
+        }
+
+        /// <summary>The header lines of a bar file (for writers that append plain text, e.g. the live cache).</summary>
+        public static string HeaderText(BarFileHeader h)
+        {
+            return Magic + "\n" + string.Format(Inv, "#instrument={0} tick={1} minutes={2} tz={3} source={4} synthetic={5}",
+                Clean(h.Instrument), h.TickSize, h.Minutes, Clean(h.TimeZone), Clean(h.Source), h.Synthetic ? "true" : "false") + "\n";
+        }
+
+        public static string RollLine(RollEvent r)
+        {
+            return string.Format(Inv, "R,{0:yyyy-MM-dd},{1},{2},{3},{4}", r.TradingDate, Clean(r.OldSymbol), Clean(r.NewSymbol), r.Offset, Clean(r.Method));
+        }
+
+        /// <summary>One bar as a bar-file line.</summary>
+        public static string Line(BarRecord rec, decimal _tick)
+        {
                 var b = rec.Bar;
                 var sb = new StringBuilder(256);
                 sb.Append("B,").Append(b.Time.ToString("yyyy-MM-ddTHH:mm:ss", Inv)).Append(',').Append(Clean(rec.Symbol)).Append(',')
@@ -118,14 +143,7 @@ namespace FabioOrderflow.Core
                         if (any && (bid != 0 || ask != 0)) sb.Append(D(bid)).Append(':').Append(D(ask));
                     }
                 }
-                _w.WriteLine(sb.ToString());
-                Count++;
-            }
-
-            public void Dispose()
-            {
-                _w.Flush(); _w.Dispose();
-            }
+                return sb.ToString();
         }
 
         private static string Clean(string s) { return string.IsNullOrEmpty(s) ? "" : s.Replace(",", "_").Replace(" ", "_").Replace("|", "_"); }

@@ -64,6 +64,24 @@ namespace FabioOrderflow.Core
             return done;
         }
 
+        /// <summary>The bar that is still forming (a copy), or null. Used by live feeds to show the candle as it builds.</summary>
+        public AggBar Current()
+        {
+            if (!_open || _o == decimal.MinValue) return null;
+            var levels = new PriceLevelVol[_lv.Count];
+            int i = 0;
+            foreach (var kv in _lv) levels[i++] = new PriceLevelVol(kv.Key, kv.Value[0], kv.Value[1]);
+            return new AggBar
+            {
+                Bar = new Bar { Time = _start, Open = _o, High = _h, Low = _l, Close = _c, Volume = _vol, Delta = _delta, BigBuys = _bigBuy, BigSells = _bigSell },
+                Levels = levels
+            };
+        }
+
+        public bool IsOpen { get { return _open; } }
+        public DateTime OpenWindow { get { return _start; } }
+        public int Minutes { get { return _minutes; } }
+
         public List<AggBar> Flush()
         {
             var done = new List<AggBar>();

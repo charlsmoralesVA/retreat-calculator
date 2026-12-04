@@ -149,6 +149,21 @@ namespace FabioOrderflow.Core
 
         public FrontMonthStitcher(TimeZoneInfo zone) { _zone = zone; }
 
+        /// <summary>The current front month, or null while it is unknown.</summary>
+        public string Front { get { return _front; } }
+
+        /// <summary>
+        /// Live feeds that start mid-day have no prior day's volume: start from a known front month (e.g. the live cache's
+        /// last contract). Ignored once a front month is set.
+        /// </summary>
+        public void Seed(string symbol) { if (_front == null && !string.IsNullOrEmpty(symbol)) _front = symbol; }
+
+        /// <summary>
+        /// Live feeds: with no front month yet, take the leading outright of the current day once it has traded this many
+        /// contracts and at least twice the volume of the next one (0 = off, the importer's behaviour).
+        /// </summary>
+        public decimal AutoPickVolume;
+
         /// <summary>Returns the trade as a tick in exchange time when it belongs to the front month, else null. newRoll is set on the trade that starts a new contract.</summary>
         public Tick Add(RawTrade t, out RollEvent newRoll, out string symbol)
         {
@@ -166,6 +181,12 @@ namespace FabioOrderflow.Core
             decimal v; _vol.TryGetValue(t.Symbol, out v); _vol[t.Symbol] = v + t.Size;
             _last[t.Symbol] = t.Price;
 
+            if (_front == null && AutoPickVolume > 0 && _vol[t.Symbol] >= AutoPickVolume)
+            {
+                decimal second = 0;
+                foreach (var kv in _vol) if (kv.Key != t.Symbol && kv.Value > second) second = kv.Value;
+                if (_vol[t.Symbol] >= 2 * second) _front = t.Symbol;
+            }
             if (_front == null || t.Symbol != _front) return null;
             symbol = _front;
             _lastEmittedPrice = t.Price;

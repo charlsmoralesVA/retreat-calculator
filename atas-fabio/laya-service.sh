@@ -4,6 +4,7 @@
 # calls Claude when a candle closes on the bridge.
 #
 #   ./laya-service.sh start      start it now and at every login (dashboard: http://localhost:8770)
+#   ./laya-service.sh start --databento   the same on Databento's live CME data instead of ATAS
 #   ./laya-service.sh status     is it running, is the bridge up
 #   ./laya-service.sh logs       the last lines of Laya's log (Ctrl+C to leave)
 #   ./laya-service.sh restart    after an update (git pull)
@@ -22,7 +23,7 @@ fi
 case "${1:-status}" in
   start)
     if pm2 describe "$NAME" >/dev/null 2>&1; then pm2 restart "$NAME" --update-env
-    else pm2 start "$ROOT/start-laya.sh" --name "$NAME" --interpreter bash --time -- --no-open; fi
+    else pm2 start "$ROOT/start-laya.sh" --name "$NAME" --interpreter bash --time -- --no-open "${@:2}"; fi
     pm2 save >/dev/null
     echo
     echo "Laya runs in the background. Dashboard: http://localhost:8770"
@@ -45,7 +46,10 @@ case "${1:-status}" in
       echo "Laya's service is not installed: ./laya-service.sh start"
     fi
     if curl -s -m 2 http://localhost:8770/local/info >/dev/null 2>&1; then echo "dashboard: up  (http://localhost:8770)"; else echo "dashboard: down"; fi
-    if curl -s -m 2 http://localhost:8766/health >/dev/null 2>&1; then echo "ATAS bridge: up (the strategy is running)"; else echo "ATAS bridge: down (start the Fabio Orderflow Strategy on a chart)"; fi
+    if curl -s -m 2 http://localhost:8766/health >/dev/null 2>&1; then
+      FEEDINFO=$(curl -s -m 2 http://localhost:8766/state | python3 -c "import json,sys; f=json.load(sys.stdin).get('feed'); print('' if not f else 'Databento %s: %s, last trade %ss ago, lag %s ms' % (f.get('contract') or '?', 'LIVE' if f.get('live') else 'catching up', f.get('seconds_since_trade'), f.get('lag_ms')))" 2>/dev/null)
+      if [ -n "$FEEDINFO" ]; then echo "bridge: up ($FEEDINFO)"; else echo "ATAS bridge: up (the strategy is running)"; fi
+    else echo "bridge: down (start the Fabio Orderflow Strategy on a chart, or ./laya-service.sh start --databento)"; fi
     ;;
   *)
     echo "usage: ./laya-service.sh start | status | logs | restart | stop"; exit 1 ;;

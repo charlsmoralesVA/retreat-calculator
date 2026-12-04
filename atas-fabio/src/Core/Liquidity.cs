@@ -70,6 +70,20 @@ namespace FabioOrderflow.Core
             }
         }
 
+        /// <summary>Replaces the whole book with a depth snapshot (e.g. Databento MBP-10: the top 10 levels each side).</summary>
+        public void Replace(IEnumerable<KeyValuePair<decimal, decimal>> bids, IEnumerable<KeyValuePair<decimal, decimal>> asks)
+        {
+            lock (_lock)
+            {
+                _bids.Clear(); _asks.Clear();
+                foreach (var kv in bids) if (kv.Value > 0) _bids[kv.Key] = kv.Value;
+                foreach (var kv in asks) if (kv.Value > 0) _asks[kv.Key] = kv.Value;
+                HasData = true;
+            }
+        }
+
+        public int Levels { get { lock (_lock) return _bids.Count + _asks.Count; } }
+
         public decimal SizeAt(decimal price, bool isAsk)
         {
             lock (_lock) { decimal v; return (isAsk ? _asks : _bids).TryGetValue(price, out v) ? v : 0; }

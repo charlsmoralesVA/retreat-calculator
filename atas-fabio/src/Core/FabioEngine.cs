@@ -157,6 +157,7 @@ namespace FabioOrderflow.Core
             int last = _rth.Count - 1;
             if (last >= 0 && _rthGlobal[last] == index)
             {
+                if (_accum >= last) return _last ?? Snapshot(false);                   // already closed by CloseForming
                 _rth[last] = bar; _rthLevels[last] = levels ?? new PriceLevelVol[0];   // tick on the forming bar
             }
             else if (last < 0 || index > _rthGlobal[last])
@@ -170,6 +171,27 @@ namespace FabioOrderflow.Core
             SwitchSession(cur);
             var st = Snapshot(true);
             if (!Lean) st.Best = Evaluate(cur, false);
+            st.NewSignals.AddRange(_pending);
+            _pending.Clear();
+            st.ClosedCandles.AddRange(_pendingCards);
+            _pendingCards.Clear();
+            st.SignalsThisSession = _signalsThisSession;
+            _last = st;
+            return st;
+        }
+
+        /// <summary>
+        /// Live feeds: closes the forming cash-session bar now, because the clock says its time is over, instead of waiting
+        /// for the first trade of the next bar. Returns the state with the closed candle card (and any set-up it confirmed),
+        /// or null when there is no open bar. Later updates of the same index are ignored, so the caller must send any late
+        /// trade into the next bar.
+        /// </summary>
+        public EngineState CloseForming()
+        {
+            int last = _rth.Count - 1;
+            if (last < 0 || _accum >= last) return null;
+            CloseThrough(last);
+            var st = Snapshot(true);
             st.NewSignals.AddRange(_pending);
             _pending.Clear();
             st.ClosedCandles.AddRange(_pendingCards);

@@ -3,10 +3,15 @@
 Everything below is installed by `bootstrap-mac.sh` and tested (`dotnet run --project tests/FabioOrderflow.Tests`,
 `node app/tests/local_desk_test.cjs`). The only thing left is ATAS itself (the 14-day trial, section 3).
 
+**Without ATAS: live Databento data.** `./setup-databento.sh` once, then `./start-laya.sh --databento`. The same engine,
+bridge, dashboard and Laya run on live CME trades and the order book, and each candle closes on the clock 0.25 s after
+its end. Gamma comes from FlashAlpha. Costs, the tools covered and the setup: [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md).
+
 ## 1. What runs, and what Laya watches on every candle
 | Piece | What it does |
 |---|---|
 | **Fabio Orderflow Strategy** (inside ATAS) | Runs the Fabio engine on every bar and publishes each closed candle to Laya over a local bridge (port 8766); trades only set-ups Laya approves, with the stop, the loss limits and flat at 16:00; Trading OFF by default |
+| **fabio-live** (`./start-laya.sh --databento`, instead of ATAS) | The same engine on Databento's live CME feed: candles with footprint, delta and book walls, closed on the clock; the same bridge on port 8766; FlashAlpha gamma levels every 30 min |
 | **Fabio Orderflow Monitor** (inside ATAS) | The same engine on the chart: levels, set-ups and trades over all loaded history, history statistics, export for backtests |
 | **Laya** (`laya/laya_runner.py`) | Reads every closed candle with the Fabio skill (Claude Code, your plan) in a warm session: verdict and set-up decision about 1 s after the close, full read about 3.5-5 s; builds the plan at 09:00 New York, approves or rejects every set-up |
 | **Dashboard** (`./start-laya.sh` -> http://localhost:8770) | The tape with Laya's reads, chart, plan, market map, footprint, set-ups with Approve / Reject, Ask Laya, gamma levels, Backtests |

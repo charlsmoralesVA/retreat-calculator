@@ -142,6 +142,7 @@ button:disabled { opacity: .5; cursor: default }
     <div class="brand">Laya <small id="instrument">Tape Desk</small></div>
     <span class="pill" id="bridgePill"><span class="dot"></span><span id="bridgeText">Bridge: checking</span></span>
     <span class="pill" id="layaPill"><span class="dot"></span><span id="layaText">Laya: off duty</span></span>
+    <span class="pill" id="feedPill" hidden title="Live market data: Databento CME Globex trades (aggressor side) and order book"><span class="dot"></span><span id="feedText">Feed</span></span>
     <div class="stat"><span class="k">Last</span><span class="v" id="sLast">-</span></div>
     <div class="stat"><span class="k">Bias</span><span class="v" id="sBias">-</span></div>
     <div class="stat"><span class="k">Value</span><span class="v" id="sLoc">-</span></div>
@@ -199,7 +200,7 @@ button:disabled { opacity: .5; cursor: default }
         <header><h2 id="mapTitle">Market map</h2><span class="muted">what Laya sees besides the candle</span></header>
         <table class="map" id="map"><tbody><tr><td class="empty">Waiting for the engine.</td></tr></tbody></table>
         <details class="optform" id="optForm">
-          <summary>Options levels (gamma): enter today's from ATAS</summary>
+          <summary>Options levels (gamma): today's, from ATAS or FlashAlpha</summary>
           <p class="muted">From ATAS's options tools (Options Chain / Key Levels, Options X-Ray on ULTRA), in futures prices. Laya tracks price against them on every candle as context; they are not part of Fabio's method.</p>
           <div class="optgrid">
             <label>Call wall<input id="optCall" inputmode="decimal" autocomplete="off"></label>
@@ -455,6 +456,17 @@ button:disabled { opacity: .5; cursor: default }
     var b = st.bias || {};
     $("instrument").textContent = (st.instrument || "Tape Desk") + (st.last_bar_exchange_time ? "  " + hhmm(st.last_bar_exchange_time) + " ET" : "");
     $("sLast").textContent = fmt(st.last_price);
+    var fd = st.feed;
+    $("feedPill").hidden = !fd;
+    if (fd) {
+      var fc = fd.forming_candle, txt = "Databento " + (fd.contract || "") + (fd.live ? " live" : " catching up");
+      if (fd.live && fd.lag_ms != null) txt += " · " + Math.max(0, Math.round(fd.lag_ms)) + " ms";
+      if (fd.live && fc && fc.closes_in_s != null) txt += " · candle closes in " + Math.max(0, Math.round(fc.closes_in_s)) + " s";
+      if (fd.quiet) txt += " · no trades for " + Math.round(fd.seconds_since_trade) + " s";
+      if (fd.error) txt += " · " + fd.error;
+      setPill("feedPill", "feedText", fd.live && !fd.quiet && !fd.error ? "on" : fd.error ? "off" : "wait", txt);
+      $("feedPill").title = "Live data: Databento CME Globex. " + (fd.close_delay_s_median != null ? "Candles close " + fd.close_delay_s_median + " s after their end (median). " : "") + (fd.note || "");
+    }
     $("sBias").textContent = b.final || "-";
     $("sBias").style.color = b.final === "Bullish" ? "var(--buy)" : b.final === "Bearish" ? "var(--sell)" : "";
     $("sBias").title = b.note || "";

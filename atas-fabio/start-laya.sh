@@ -4,6 +4,10 @@
 #
 #   ./start-laya.sh                      dashboard at http://localhost:8770 + Laya reading every candle
 #   ./start-laya.sh --practice           the same on the practice feed instead of ATAS (about 20 Claude calls)
+#   ./start-laya.sh --databento          LIVE CME data from Databento instead of ATAS (run ./setup-databento.sh once):
+#                                        fabio-live builds the candles, footprint, delta and book walls, closes each candle
+#                                        on the clock, and FlashAlpha gamma levels are fetched if that key is set.
+#                                        LAYA_PRODUCT=NQ for another product; LAYA_HISTORY=data/ES.bars.gz for history
 #   ./start-laya.sh --no-runner          dashboard only (start Laya from its button)
 #   ./start-laya.sh --no-open            do not open the browser (used by laya-service.sh)
 #   LAYA_KEEP_AWAKE=0 ./start-laya.sh    let the Mac sleep (Laya then misses candles while it sleeps)
@@ -13,12 +17,13 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
 command -v claude >/dev/null 2>&1 || { echo "Claude Code not found: run bootstrap-mac.sh, then 'claude' once to sign in"; exit 1; }
-OPEN=(--open); RUNNER=(--start-runner); PRACTICE=0; PASS=()
+OPEN=(--open); RUNNER=(--start-runner); PRACTICE=0; DATABENTO=0; PASS=()
 for a in "$@"; do
   case "$a" in
     --no-runner) RUNNER=() ;;
     --no-open) OPEN=() ;;
     --practice) PRACTICE=1 ;;
+    --databento) DATABENTO=1 ;;
     *) PASS+=("$a") ;;
   esac
 done
@@ -30,6 +35,30 @@ if [ $PRACTICE = 1 ]; then
   FEED=$!
   trap 'kill $FEED 2>/dev/null' EXIT INT TERM
   for _ in $(seq 1 90); do curl -s -m 2 http://localhost:8766/health >/dev/null 2>&1 && break; sleep 2; done
+fi
+if [ $DATABENTO = 1 ]; then
+  curl -s -m 2 http://localhost:8766/health >/dev/null 2>&1 && { echo "Something already answers on port 8766 (ATAS's strategy?): stop it first."; exit 1; }
+  command -v dotnet >/dev/null 2>&1 || { echo ".NET SDK not found: run ./setup-mac.sh"; exit 1; }
+  python3 -c "import databento" 2>/dev/null || { echo "Databento's client is missing: run ./setup-databento.sh"; exit 1; }
+  LIVE="$ROOT/out/live/fabio-live.dll"
+  if [ ! -f "$LIVE" ] || [ -n "$(find "$ROOT/src/Core" "$ROOT/tools/LiveFeed" -name '*.cs' -newer "$LIVE" 2>/dev/null | head -1)" ]; then
+    echo "building fabio-live ..."
+    dotnet build "$ROOT/tools/LiveFeed/LiveFeed.csproj" -c Release -o "$ROOT/out/live" --nologo -v q >/tmp/fabio-live-build.log 2>&1 || { echo "build failed: see /tmp/fabio-live-build.log"; exit 1; }
+  fi
+  PRODUCT="${LAYA_PRODUCT:-ES}"
+  HIST=(); HF="${LAYA_HISTORY:-data/$PRODUCT.bars.gz}"; [ -f "$HF" ] && HIST=(--history "$HF")
+  TICK=0.25; case "$PRODUCT" in CL|MCL) TICK=0.01 ;; GC|MGC) TICK=0.10 ;; esac
+  echo "starting the Databento live feed for $PRODUCT (log: /tmp/fabio-live.log) ..."
+  dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${HIST[@]+"${HIST[@]}"} -- python3 "$ROOT/laya/databento_live.py" --product "$PRODUCT" ${LAYA_NO_BOOK:+--no-book} >>/tmp/fabio-live.log 2>&1 &
+  FEED=$!
+  GAMMA=""
+  if [ -n "${FLASHALPHA_API_KEY:-}" ] || security find-generic-password -s laya-flashalpha >/dev/null 2>&1; then
+    python3 -u "$ROOT/laya/gamma_feed.py" --symbol "${LAYA_GAMMA_SYMBOL:-SPX}" >>/tmp/fabio-gamma.log 2>&1 &
+    GAMMA=$!
+    echo "gamma levels from FlashAlpha every 30 min in the session (log: /tmp/fabio-gamma.log)"
+  fi
+  trap 'kill $FEED $GAMMA 2>/dev/null' EXIT INT TERM
+  for _ in $(seq 1 60); do curl -s -m 2 http://localhost:8766/health >/dev/null 2>&1 && break; sleep 1; done
 fi
 echo "Laya and her dashboard are starting; the Mac stays awake until you press Ctrl+C."
 CAF=(); [ "${LAYA_KEEP_AWAKE:-1}" != "0" ] && command -v caffeinate >/dev/null 2>&1 && CAF=(caffeinate -dims)

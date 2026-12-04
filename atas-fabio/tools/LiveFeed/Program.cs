@@ -1,0 +1,509 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using FabioOrderflow.Core;
+
+// fabio-live: Fabio's engine on a LIVE market-data feed (Databento CME Globex), instead of ATAS.
+// It serves the same bridge on localhost:8766 as the ATAS strategy, so Laya, the dashboard and the fabio-atas MCP server
+// work unchanged.
+//
+//   fabio-live [options] -- python3 laya/databento_live.py [feed options]
+//
+// The feed command writes one JSON event per line on its stdout (see laya/databento_live.py):
+//   {"e":"trade","ts":<UTC ns>,"px":5012.25,"sz":3,"side":"B","sym":"ESZ6"}     side: B = buyer aggressor, A = seller, N = unknown
+//   {"e":"book","ts":<ns>,"sym":"ESZ6","b":[[px,size],...],"a":[[px,size],...]}   top of book (MBP-10)
+//   {"e":"live"}  the replay of earlier trades is over: from here on, data is real time
+//   {"e":"info","msg":"..."}   {"e":"error","msg":"...","fatal":true}
+//
+// What it does:
+//  * front month chosen and rolled like the backtest importer (prior day's volume; offset measured on the same day)
+//  * 5-minute (or --minutes) candles with footprint, delta and big trades built from every trade's aggressor side
+//  * candles CLOSE ON THE CLOCK at the time boundary (+ --close-grace-ms, default 250 ms) once the feed is live, so
+//    Laya's read starts at the close and not at the next trade
+//  * the forming candle, VWAP, levels and zones are published 4 times a second (--state-ms 250)
+//  * every closed candle gets the order book (walls, pulled / traded through) from MBP-10
+//  * history: --history <bars.gz> (from ./backtest.sh import) plus the live cache it writes (data/live/<instrument>.live.bars),
+//    and the feed's intraday replay (up to 24 h) fills the gap since the last cached candle
+//  * the feed is restarted when it stops (network drop, daily CME break), resuming where it left off
+//
+// Options: --instrument ES --tick-size 0.25 --minutes 5 --rth 09:30-16:00 --tz America/New_York --port 8766 --token X
+//          --timeout 90 --history FILE --cache-dir data/live --days 95 --close-grace-ms 250 --state-ms 250
+//          --quiet-seconds 20 --exit-when-feed-ends (tests)
+namespace FabioOrderflow.LiveFeed
+{
+    internal static class Program
+    {
+        static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+        static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        static int Main(string[] args)
+        {
+            try { return new Live().Run(args); }
+            catch (Exception e) { Console.Error.WriteLine("error: " + e.Message); return 2; }
+        }
+
+        internal static void Log(string s) { Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff", Inv) + "  " + s); }
+
+        internal static DateTime FromNs(decimal ns) { return Epoch.AddTicks((long)(ns / 100m)); }
+        internal static decimal ToNs(DateTime utc) { return (utc - Epoch).Ticks * 100m; }
+
+        sealed class Live
+        {
+            FabioParams _p;
+            TimeZoneInfo _zone;
+            string _instrument = "ES";
+            int _minutes = 5;
+            TimeSpan _grace = TimeSpan.FromMilliseconds(250);
+            int _stateMs = 250, _quietSeconds = 20;
+            bool _exitWhenFeedEnds;
+
+            LayaBridge _bridge;
+            FabioEngine _engine;
+            TickAggregator _agg;
+            FrontMonthStitcher _stitch;
+            readonly LiquidityBook _book = new LiquidityBook();
+            readonly List<AggBar> _bars = new List<AggBar>();             // every bar the engine has seen, back-adjusted to the current contract
+            int _idx;                                                      // engine index of the forming bar
+            DateTime _closedUntil = DateTime.MinValue;                     // exchange time: later trades before this go into the next bar
+            string _cachePath;
+            EngineState _st;
+
+            // feed health
+            bool _live;
+            string _feedSymbol = "";
+            decimal _lastTs, _resumeAfterTs;
+            DateTime _lastTradeUtc = DateTime.MinValue, _lastBookUtc = DateTime.MinValue, _lastEventLocal = DateTime.MinValue;
+            double _lagMs = double.NaN;
+            long _trades, _ignored;
+            string _feedError = "", _feedNote = "";
+            readonly List<double> _closeDelays = new List<double>();
+            int _restarts;
+            bool _skewWarned;
+
+            // feed process
+            string[] _feedCmd;
+            Process _proc;
+            readonly BlockingCollection<string> _q = new BlockingCollection<string>(200000);
+            DateTime _restartAt = DateTime.MaxValue;
+            int _backoff = 2;
+            volatile bool _stop;
+
+            public int Run(string[] args)
+            {
+                var opt = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                int dd = Array.IndexOf(args, "--");
+                _feedCmd = dd >= 0 ? args.Skip(dd + 1).ToArray() : new string[0];
+                var own = dd >= 0 ? args.Take(dd).ToArray() : args;
+                for (int i = 0; i < own.Length; i++)
+                {
+                    if (own[i] == "--exit-when-feed-ends") { _exitWhenFeedEnds = true; continue; }
+                    if (own[i] == "--help" || own[i] == "-h") { Console.WriteLine("see the comment at the top of tools/LiveFeed/Program.cs and DATABENTO_GUIDE.md"); return 0; }
+                    if (!own[i].StartsWith("--") || i + 1 >= own.Length) throw new ArgumentException("bad argument " + own[i]);
+                    opt[own[i]] = own[++i];
+                }
+                if (_feedCmd.Length == 0) throw new ArgumentException("give the feed command after --, e.g.  fabio-live -- python3 laya/databento_live.py");
+                Func<string, string, string> get = (k, d) => opt.ContainsKey(k) ? opt[k] : d;
+
+                _p = new FabioParams { TickSize = decimal.Parse(get("--tick-size", "0.25"), Inv) };
+                var rth = get("--rth", "09:30-16:00").Split('-');
+                _p.RthStart = TimeSpan.Parse(rth[0], Inv); _p.RthEnd = TimeSpan.Parse(rth[1], Inv);
+                _zone = ExchangeTime.Find(get("--tz", "America/New_York")) ?? throw new ArgumentException("unknown time zone " + get("--tz", ""));
+                _instrument = get("--instrument", "ES").ToUpperInvariant();
+                _minutes = int.Parse(get("--minutes", "5"), Inv);
+                _grace = TimeSpan.FromMilliseconds(int.Parse(get("--close-grace-ms", "250"), Inv));
+                _stateMs = Math.Max(50, int.Parse(get("--state-ms", "250"), Inv));
+                _quietSeconds = int.Parse(get("--quiet-seconds", "20"), Inv);
+                int days = int.Parse(get("--days", "95"), Inv);
+                string cacheDir = get("--cache-dir", "data/live");
+                Directory.CreateDirectory(cacheDir);
+                _cachePath = Path.Combine(cacheDir, _instrument + ".live.bars");
+
+                _bridge = new LayaBridge { ApprovalTimeoutSeconds = int.Parse(get("--timeout", "90"), Inv) };
+                _bridge.JournalPath = Path.Combine(cacheDir, "journal-" + _instrument + ".jsonl");
+                using (var server = new BridgeServer(_bridge, int.Parse(get("--port", "8766"), Inv), get("--token", "")))
+                {
+                    if (!server.Start()) { Console.Error.WriteLine(server.LastError); return 1; }
+                    Log("Bridge for Laya on " + server.Url + " (live feed; approval timeout " + _bridge.ApprovalTimeoutSeconds + " s)");
+
+                    string seed = LoadHistory(get("--history", ""), days);
+                    _stitch = new FrontMonthStitcher(_zone) { AutoPickVolume = 500 };
+                    _stitch.Seed(seed);
+                    _agg = new TickAggregator(_p, _minutes);
+                    PublishState();
+
+                    Console.CancelKeyPress += (s, e) => { e.Cancel = true; _stop = true; };
+                    AppDomain.CurrentDomain.ProcessExit += (s, e) => { _stop = true; Kill(); };
+
+                    StartFeed();
+                    Loop();
+                    Kill();
+                }
+                return 0;
+            }
+
+            // ------------------------------------------------------------------ history
+
+            string LoadHistory(string historyPath, int days)
+            {
+                var cutoff = DateTime.UtcNow.AddDays(-days);
+                var hist = new List<AggBar>(); var cache = new List<AggBar>();
+                string seed = null;
+                if (!string.IsNullOrEmpty(historyPath))
+                {
+                    if (!File.Exists(historyPath)) throw new FileNotFoundException("history file not found: " + historyPath);
+                    var s = BarFile.Load(historyPath, false, _p.RthStart, _p.RthEnd, cutoff);
+                    for (int i = 0; i < s.Bars.Count; i++) hist.Add(new AggBar { Bar = s.Bars[i], Levels = s.Levels[i] });
+                    seed = LastSymbol(historyPath);
+                    Log(string.Format(Inv, "history: {0} bars, {1} sessions from {2}", hist.Count, s.Sessions, historyPath));
+                }
+                if (File.Exists(_cachePath))
+                {
+                    var s = BarFile.Load(_cachePath, false, _p.RthStart, _p.RthEnd, cutoff);
+                    for (int i = 0; i < s.Bars.Count; i++) cache.Add(new AggBar { Bar = s.Bars[i], Levels = s.Levels[i] });
+                    var cs = LastSymbol(_cachePath);
+                    if (!string.IsNullOrEmpty(cs)) seed = cs;
+                    Log(string.Format(Inv, "live cache: {0} bars, {1} sessions ({2})", cache.Count, s.Sessions, _cachePath));
+                }
+                else
+                {
+                    File.WriteAllText(_cachePath, BarFile.HeaderText(new BarFileHeader
+                    { Instrument = _instrument, TickSize = _p.TickSize, Minutes = _minutes, TimeZone = _zone.Id, Source = "databento-live" }));
+                }
+                DateTime firstCache = cache.Count > 0 ? cache[0].Bar.Time : DateTime.MaxValue;
+                _bars.AddRange(hist.Where(b => b.Bar.Time < firstCache));
+                _bars.AddRange(cache);
+                if (hist.Count > 0 && cache.Count > 0 && LastSymbol(historyPath) != FirstSymbol(_cachePath))
+                    _feedNote = "history and live cache are on different contracts; older profiles may be off by the roll spread";
+                Rebuild();
+                if (_bars.Count > 0)
+                {
+                    var last = _bars[_bars.Count - 1].Bar.Time.AddMinutes(_minutes);
+                    _closedUntil = last;
+                    Log(string.Format(Inv, "engine warmed with {0} bars ({1} prior sessions); last candle ended {2:yyyy-MM-dd HH:mm} exchange time",
+                        _bars.Count, _engine.CompletedSessions, last));
+                }
+                else Log("no history: the engine needs at least one finished cash session before it gives a bias (see DATABENTO_GUIDE.md: history)");
+                return seed;
+            }
+
+            static string LastSymbol(string path)
+            {
+                string sym = null;
+                using (var r = BarFile.OpenText(path))
+                    foreach (var o in BarFile.ReadAll(r, h => { }))
+                    {
+                        var rec = o as BarRecord; if (rec != null && !string.IsNullOrEmpty(rec.Symbol)) sym = rec.Symbol;
+                        var roll = o as RollEvent; if (roll != null) sym = roll.NewSymbol;
+                    }
+                return sym;
+            }
+
+            static string FirstSymbol(string path)
+            {
+                using (var r = BarFile.OpenText(path))
+                    foreach (var o in BarFile.ReadAll(r, h => { }))
+                    {
+                        var rec = o as BarRecord; if (rec != null && !string.IsNullOrEmpty(rec.Symbol)) return rec.Symbol;
+                        var roll = o as RollEvent; if (roll != null) return roll.OldSymbol;
+                    }
+                return null;
+            }
+
+            /// <summary>A fresh engine, fed every known bar (quietly: no tickets, no candles to Laya).</summary>
+            void Rebuild()
+            {
+                _engine = new FabioEngine(_p);
+                _idx = 0; _st = null;
+                foreach (var b in _bars)
+                {
+                    var st = _engine.Update(_idx, b.Bar, b.Levels, false);
+                    _st = _engine.CloseForming() ?? st;
+                    _idx++;
+                }
+            }
+
+            // ------------------------------------------------------------------ the feed process
+
+            void StartFeed()
+            {
+                var psi = new ProcessStartInfo(_feedCmd[0]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var a in _feedCmd.Skip(1)) psi.ArgumentList.Add(a);
+                // resume: the trade after the last one seen; else the end of the last cached candle (intraday replay, up to 24 h)
+                decimal startNs = _lastTs > 0 ? _lastTs + 1 : _bars.Count > 0 ? ToNs(ToUtc(_closedUntil)) : 0;
+                if (startNs > ToNs(DateTime.UtcNow)) startNs = ToNs(DateTime.UtcNow.AddSeconds(-1));
+                if (startNs > 0)
+                {
+                    decimal earliest = ToNs(DateTime.UtcNow.AddHours(-23.5));
+                    if (startNs < earliest)
+                    {
+                        _feedNote = "gap in history: candles between " + FromNs(startNs).ToString("yyyy-MM-dd HH:mm", Inv) + " UTC and the last 23.5 h are missing (live replay goes back 24 h only)";
+                        Log("note: " + _feedNote);
+                        startNs = earliest;
+                    }
+                    psi.ArgumentList.Add("--start"); psi.ArgumentList.Add(startNs.ToString("0", Inv));
+                }
+                _resumeAfterTs = _lastTs;
+                _live = false;
+                _proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                if (!_proc.Start()) throw new InvalidOperationException("could not start the feed: " + _feedCmd[0]);
+                Log("feed started: " + string.Join(" ", _feedCmd) + (startNs > 0 ? " (replaying from " + FromNs(startNs).ToString("yyyy-MM-dd HH:mm:ss", Inv) + " UTC)" : ""));
+                var p = _proc;
+                new Thread(() =>
+                {
+                    string line;
+                    try { while ((line = p.StandardOutput.ReadLine()) != null) _q.Add(line); } catch (Exception) { }
+                    p.WaitForExit();
+                    _q.Add("{\"e\":\"exit\",\"code\":" + p.ExitCode.ToString(Inv) + "}");
+                }) { IsBackground = true, Name = "feed-out" }.Start();
+                new Thread(() =>
+                {
+                    string line;
+                    try { while ((line = p.StandardError.ReadLine()) != null) Log("feed: " + line); } catch (Exception) { }
+                }) { IsBackground = true, Name = "feed-err" }.Start();
+            }
+
+            void Kill()
+            {
+                try { if (_proc != null && !_proc.HasExited) _proc.Kill(true); } catch (Exception) { }
+            }
+
+            DateTime ToUtc(DateTime exchange)
+            {
+                return TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(exchange, DateTimeKind.Unspecified), _zone);
+            }
+
+            // ------------------------------------------------------------------ main loop
+
+            void Loop()
+            {
+                var nextState = DateTime.UtcNow;
+                while (!_stop)
+                {
+                    string line;
+                    int n = 0;
+                    if (_q.TryTake(out line, 20))
+                    {
+                        do { Handle(line); n++; } while (n < 20000 && _q.TryTake(out line));
+                    }
+                    if (_stop) break;
+                    ClockClose();
+                    if (DateTime.UtcNow >= nextState) { FormingUpdate(); PublishState(); nextState = DateTime.UtcNow.AddMilliseconds(_stateMs); }
+                    if (_proc != null && _proc.HasExited && DateTime.UtcNow >= _restartAt)
+                    {
+                        _restartAt = DateTime.MaxValue; _restarts++;
+                        StartFeed();
+                    }
+                }
+            }
+
+            void Handle(string line)
+            {
+                Dictionary<string, object> d;
+                try { d = Json.Parse(line) as Dictionary<string, object>; }
+                catch (FormatException) { Log("feed sent a bad line: " + (line.Length > 120 ? line.Substring(0, 120) : line)); return; }
+                if (d == null || !d.ContainsKey("e")) return;
+                _lastEventLocal = DateTime.UtcNow;
+                switch (Convert.ToString(d["e"], Inv))
+                {
+                    case "trade": Trade(d); break;
+                    case "book": Book(d); break;
+                    case "live":
+                        if (!_live) Log("feed is LIVE (real time): candles now close on the clock at each " + _minutes + "-minute boundary");
+                        _live = true; _feedError = ""; _backoff = 2;
+                        break;
+                    case "info": Log("feed: " + d.GetValueOrDefault("msg")); break;
+                    case "error":
+                        _feedError = Convert.ToString(d.GetValueOrDefault("msg"), Inv);
+                        Log("FEED ERROR: " + _feedError);
+                        break;
+                    case "exit":
+                        int code = Convert.ToInt32(d["code"], Inv);
+                        _live = false;
+                        if (_exitWhenFeedEnds)
+                        {
+                            foreach (var b in _agg.Flush()) CloseBar(b, true);
+                            PublishState(); _stop = true; return;
+                        }
+                        int wait = code == 3 ? 300 : _backoff;           // 3 = bad API key / not licensed: no point retrying quickly
+                        _backoff = Math.Min(60, _backoff * 2);
+                        Log(string.Format(Inv, "feed stopped (exit code {0}); restarting in {1} s", code, wait));
+                        _restartAt = DateTime.UtcNow.AddSeconds(wait);
+                        break;
+                }
+            }
+
+            static decimal Dec(Dictionary<string, object> d, string k)
+            {
+                object v; return d.TryGetValue(k, out v) && v is decimal ? (decimal)v : 0m;
+            }
+
+            void Trade(Dictionary<string, object> d)
+            {
+                decimal ts = Dec(d, "ts");
+                if (ts <= _resumeAfterTs) return;                            // already seen before the feed restarted
+                if (ts > _lastTs) _lastTs = ts;
+                var utc = FromNs(ts);
+                string side = Convert.ToString(d.GetValueOrDefault("side"), Inv);
+                var raw = new RawTrade
+                {
+                    Utc = utc, Price = Dec(d, "px"), Size = Dec(d, "sz"), Symbol = Convert.ToString(d.GetValueOrDefault("sym"), Inv),
+                    Aggressor = side == "B" ? Side.Long : side == "A" ? Side.Short : Side.None
+                };
+                if (raw.Price <= 0 || raw.Size <= 0 || string.IsNullOrEmpty(raw.Symbol) || raw.Symbol.IndexOf('-') >= 0) return;
+                RollEvent roll; string sym;
+                var tick = _stitch.Add(raw, out roll, out sym);
+                if (roll != null) Roll(roll);
+                if (tick == null) { _ignored++; return; }
+                _feedSymbol = sym;
+                _trades++;
+                _lastTradeUtc = utc;
+                if (_live)
+                {
+                    _lagMs = (DateTime.UtcNow - utc).TotalMilliseconds;
+                    if (_lagMs < -1000 && !_skewWarned) { _skewWarned = true; Log("warning: trades are stamped ahead of this computer's clock; turn on 'Set time automatically' (candles close by the clock)"); }
+                }
+                if (tick.Time < _closedUntil) tick.Time = _closedUntil;       // a late trade of a closed candle counts in the next one
+                foreach (var b in _agg.Add(tick)) CloseBar(b, false);
+            }
+
+            void Book(Dictionary<string, object> d)
+            {
+                string sym = Convert.ToString(d.GetValueOrDefault("sym"), Inv);
+                if (_stitch.Front != null && sym != _stitch.Front) return;
+                Func<string, List<KeyValuePair<decimal, decimal>>> side = k =>
+                {
+                    var res = new List<KeyValuePair<decimal, decimal>>();
+                    var l = d.GetValueOrDefault(k) as List<object>;
+                    if (l != null)
+                        foreach (var o in l)
+                        {
+                            var pr = o as List<object>;
+                            if (pr != null && pr.Count >= 2 && pr[0] is decimal && pr[1] is decimal) res.Add(new KeyValuePair<decimal, decimal>((decimal)pr[0], (decimal)pr[1]));
+                        }
+                    return res;
+                };
+                _book.Replace(side("b"), side("a"));
+                _lastBookUtc = FromNs(Dec(d, "ts"));
+            }
+
+            /// <summary>A new front month: the old contract's last candle ends here, and all history moves by the roll offset.</summary>
+            void Roll(RollEvent r)
+            {
+                foreach (var b in _agg.Flush()) CloseBar(b, false);
+                File.AppendAllText(_cachePath, BarFile.RollLine(r) + "\n");
+                decimal adj = Math.Round(r.Offset / _p.TickSize) * _p.TickSize;
+                foreach (var ab in _bars)
+                {
+                    var b = ab.Bar; b.Open += adj; b.High += adj; b.Low += adj; b.Close += adj;
+                    for (int i = 0; i < ab.Levels.Length; i++) ab.Levels[i] = new PriceLevelVol(ab.Levels[i].Price + adj, ab.Levels[i].Bid, ab.Levels[i].Ask);
+                }
+                _book.Clear();
+                Rebuild();
+                Log(string.Format(Inv, "ROLL {0} -> {1}: history moved by {2} ({3})", r.OldSymbol, r.NewSymbol, adj, r.Method));
+                _feedNote = "rolled " + r.OldSymbol + " -> " + r.NewSymbol + " on " + r.TradingDate.ToString("yyyy-MM-dd", Inv);
+            }
+
+            /// <summary>Live: close the forming candle as soon as the clock passes its end (plus a short grace for trades in flight).</summary>
+            void ClockClose()
+            {
+                if (!_live || !_agg.IsOpen) return;
+                var end = _agg.OpenWindow.AddMinutes(_minutes);
+                var nowEx = ExchangeTime.FromUtc(DateTime.UtcNow, _zone);
+                if (nowEx < end + _grace) return;
+                foreach (var b in _agg.Flush()) CloseBar(b, true);
+            }
+
+            void FormingUpdate()
+            {
+                var cur = _agg.Current();
+                if (cur == null) return;
+                _st = _engine.Update(_idx, cur.Bar, cur.Levels, true);
+            }
+
+            void CloseBar(AggBar b, bool byClock)
+            {
+                var end = b.Bar.Time.AddMinutes(_minutes);
+                if (end > _closedUntil) _closedUntil = end;
+                _bars.Add(b);
+                try { File.AppendAllText(_cachePath, BarFile.Line(new BarRecord { Bar = b.Bar, Levels = b.Levels, Symbol = _feedSymbol }, _p.TickSize) + "\n"); }
+                catch (Exception e) { Log("could not write the live cache: " + e.Message); }
+
+                var st1 = _engine.Update(_idx, b.Bar, b.Levels, false);
+                var st2 = _engine.CloseForming();
+                _idx++;
+                _st = st2 ?? st1;
+                var signals = st1.NewSignals.Concat(st2 == null ? Enumerable.Empty<SetupEvaluation>() : st2.NewSignals).ToList();
+                var cards = st1.ClosedCandles.Concat(st2 == null ? Enumerable.Empty<CandleCard>() : st2.ClosedCandles).ToList();
+                PublishState();
+
+                double delay = (DateTime.UtcNow - ToUtc(end)).TotalSeconds;
+                bool today = BarFile.TradingDate(b.Bar.Time) >= BarFile.TradingDate(ExchangeTime.FromUtc(DateTime.UtcNow, _zone));
+                if (_live)
+                {
+                    _closeDelays.Add(delay); if (_closeDelays.Count > 50) _closeDelays.RemoveAt(0);
+                    Log(string.Format(Inv, "candle {0:HH:mm} closed {1:0.00} s after its end ({2}): O {3} H {4} L {5} C {6}  vol {7}  delta {8:+0;-0;0}",
+                        b.Bar.Time, delay, byClock ? "clock" : "next trade", b.Bar.Open, b.Bar.High, b.Bar.Low, b.Bar.Close, b.Bar.Volume, b.Bar.Delta));
+                }
+                // set-ups only in real time: a set-up found while replaying earlier trades is history, not a trade
+                if (_live)
+                    foreach (var s in signals)
+                    {
+                        var tk = _bridge.Publish(s, _instrument, DateTime.UtcNow, true);
+                        Log("SET-UP " + tk.Id + " - waiting for Laya's decision");
+                    }
+                foreach (var c in cards)
+                {
+                    if (!today) continue;                                   // only today's candles go to Laya and the tape
+                    bool bookFresh = _book.HasData && _live && (DateTime.UtcNow - _lastBookUtc).TotalSeconds < 10;
+                    if (bookFresh) c.Liquidity = _book.Snapshot(c.Close, _p.TickSize, 20, 3, c.Low, c.High);
+                    _bridge.PublishCandle(c);
+                }
+            }
+
+            void PublishState()
+            {
+                var lastBar = _bars.Count > 0 ? _bars[_bars.Count - 1].Bar.Time : (DateTime?)null;
+                var cur = _agg == null ? null : _agg.Current();
+                var json = LayaBridge.StateToJson(_st, _instrument, cur != null ? cur.Bar.Time : lastBar, null, 0);
+                var d = Json.Parse(json) as Dictionary<string, object>;
+                if (d == null) { _bridge.SetState(json); return; }
+                var now = DateTime.UtcNow;
+                bool quiet = _live && _lastTradeUtc != DateTime.MinValue && (now - _lastTradeUtc).TotalSeconds > _quietSeconds;
+                var feed = new Dictionary<string, object>
+                {
+                    { "source", "Databento CME Globex (GLBX.MDP3): trades + MBP-10" },
+                    { "contract", _feedSymbol }, { "live", _live }, { "running", _proc != null && !_proc.HasExited },
+                    { "last_trade_utc", _lastTradeUtc == DateTime.MinValue ? null : (object)_lastTradeUtc },
+                    { "seconds_since_trade", _lastTradeUtc == DateTime.MinValue ? null : (object)Math.Round((decimal)(now - _lastTradeUtc).TotalSeconds, 1) },
+                    { "lag_ms", double.IsNaN(_lagMs) ? null : (object)(decimal)Math.Round(_lagMs) },
+                    { "trades", _trades }, { "book_levels", _book.Levels },
+                    { "close_delay_s_median", _closeDelays.Count == 0 ? null : (object)(decimal)Math.Round(_closeDelays.OrderBy(x => x).ElementAt(_closeDelays.Count / 2), 2) },
+                    { "restarts", _restarts }, { "quiet", quiet }, { "error", _feedError }, { "note", _feedNote },
+                    { "candle_minutes", _minutes }, { "history_bars", _bars.Count }
+                };
+                if (cur != null)
+                {
+                    var b = cur.Bar;
+                    feed["forming_candle"] = new Dictionary<string, object>
+                    {
+                        { "time", b.Time }, { "open", b.Open }, { "high", b.High }, { "low", b.Low }, { "close", b.Close },
+                        { "volume", b.Volume }, { "delta", b.Delta }, { "big_buys", b.BigBuys }, { "big_sells", b.BigSells },
+                        { "closes_in_s", Math.Round((decimal)(ToUtc(b.Time.AddMinutes(_minutes)) - now).TotalSeconds, 1) }
+                    };
+                }
+                d["feed"] = feed;
+                _bridge.SetState(Json.Write(d));
+            }
+        }
+    }
+
+    internal static class DictExt
+    {
+        public static object GetValueOrDefault(this Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) ? v : null; }
+    }
+}
