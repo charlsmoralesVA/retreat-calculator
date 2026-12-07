@@ -33,6 +33,14 @@ const check = (ok, name) => { console.log((ok ? '  ok    ' : '  FAIL  ') + name)
     const mapText = await page.textContent('#map');
     check(['Prior session', 'Today (developing)', '3-month value', 'Value ladder', 'VWAP', 'Overnight', 'London', 'Volume nodes'].every(k => mapText.includes(k)), `example (${scheme}): market map lists every level`);
     check((await page.textContent('#tape')).includes('value-area fade'), `example (${scheme}): Fabio model named on the reads`);
+    const histN = await page.locator('#hist > li').count();
+    check(histN >= 5, `example (${scheme}): signal history lists the signals, alerts and watches (${histN})`);
+    const hs = await page.textContent('#histSum');
+    check(/target/.test(await page.textContent('#hist')) && hs.length > 0, `example (${scheme}): history shows outcomes and a summary`);
+    await page.click('.hf[data-f="watch"]');
+    const wN = await page.locator('#hist > li').count();
+    check(wN >= 1 && wN < histN && (await page.textContent('#hist')).includes('ZoneReaction'), `example (${scheme}): the watch filter shows only switched-off models' signals (${wN})`);
+    await page.click('.hf[data-f="all"]');
     await page.screenshot({ path: `${SP}/desk_example_${scheme}.png`, fullPage: false });
     await page.close();
   }

@@ -28,6 +28,8 @@ namespace FabioOrderflow.Core
     ///   laya_watch_opened / laya_watch_update / laya_watch_closed   a set-up she is watching, until promoted or dropped
     ///   laya_alert_opened / laya_alert_closed                       her alerts, played out like the engine's signals
     ///   audit               a rule check of her call (violation / inconsistency / info), e.g. an alert against the bias
+    ///   shadow_signal_created / shadow_closed / shadow_skipped   switched-off models (model_watch) whose rules were all met,
+    ///                       played out like signals (never traded): each model's live track record before it is switched on
     /// Outcomes are played on candle highs and lows (stop first when both are touched in one candle). Nothing here
     /// places orders.
     /// </summary>
@@ -41,7 +43,7 @@ namespace FabioOrderflow.Core
         public int MaxAlertBars = 12;                 // a Laya alert without a target is followed this many candles
         public int MaxCandidatesPerCandle = 8;
         private readonly List<Dictionary<string, object>> _recent = new List<Dictionary<string, object>>();
-        public int MaxRecent = 2000;
+        public int MaxRecent = 8000;
 
         private int _lastSeq = int.MinValue;
         private DateTime _session = DateTime.MinValue;
@@ -53,6 +55,8 @@ namespace FabioOrderflow.Core
         private LayaWatch _watch;
         private readonly HashSet<int> _reviewed = new HashSet<int>();
         private int _alertSeq;
+        private readonly Dictionary<string, int> _shadowCount = new Dictionary<string, int>();     // per model, this session
+        private readonly Dictionary<string, int> _shadowLast = new Dictionary<string, int>();      // per model, last signal's seq
 
         private sealed class Candidate
         {
@@ -81,10 +85,11 @@ namespace FabioOrderflow.Core
             return Path.Combine(Dir ?? "", string.Format(Inv, "history-{0}-{1:yyyy-MM-dd}.jsonl", Instrument, session));
         }
 
-        /// <summary>The most recent events (newest last), for the bridge's /history view.</summary>
+        /// <summary>The most recent events (newest last), for the bridge's /history view; kind: one kind or a comma list.</summary>
         public List<Dictionary<string, object>> Recent(int limit, string kind = null)
         {
-            var q = kind == null ? _recent : _recent.Where(e => (string)e["kind"] == kind).ToList();
+            var kinds = kind == null ? null : new HashSet<string>(kind.Split(',').Select(k => k.Trim()).Where(k => k.Length > 0));
+            var q = kinds == null ? _recent : _recent.Where(e => kinds.Contains((string)e["kind"])).ToList();
             return q.Skip(Math.Max(0, q.Count - Math.Max(1, limit))).ToList();
         }
 
@@ -140,6 +145,7 @@ namespace FabioOrderflow.Core
             }
             Candidates(c, nowUtc);
             Follow(c, nowUtc);
+            Shadows(c, nowUtc);
             _lastCard = c;
         }
 
@@ -438,7 +444,7 @@ namespace FabioOrderflow.Core
                     { "id", tr.Id }, { "source", tr.Source }, { "candles", tr.Bars }, { "close", c.Close },
                     { "open_points", Math.Round((c.Close - tr.Entry) * s, 2) }, { "best_points", tr.Mfe }, { "worst_points", tr.Mae }
                 }, nowUtc, c.Seq, c);
-                if (tr.Source == "laya" && !tr.HasBracket && tr.Bars >= MaxAlertBars) Close(tr, "time_limit", c.Close, c, nowUtc);
+                if (tr.Source != "engine" && !tr.HasBracket && tr.Bars >= MaxAlertBars) Close(tr, "time_limit", c.Close, c, nowUtc);
             }
         }
 
@@ -446,7 +452,7 @@ namespace FabioOrderflow.Core
         {
             decimal pts = (exit - tr.Entry) * tr.Sign;
             decimal risk = tr.Stop == 0 ? 0 : Math.Abs(tr.Entry - tr.Stop);   // no stop given: no R
-            Write(tr.Source == "laya" ? "laya_alert_closed" : "signal_closed", new Dictionary<string, object>
+            Write(tr.Source == "laya" ? "laya_alert_closed" : tr.Source == "watch" ? "shadow_closed" : "signal_closed", new Dictionary<string, object>
             {
                 { "id", tr.Id }, { "source", tr.Source }, { "side", tr.Side }, { "model", tr.Model }, { "zone", tr.Zone },
                 { "outcome", outcome }, { "invalidated", outcome.StartsWith("stop", StringComparison.Ordinal) || outcome == "invalidated_by_laya" },
@@ -462,12 +468,53 @@ namespace FabioOrderflow.Core
         private void EndSession(DateTime nowUtc, string why)
         {
             var c = _lastCard;
+            _shadowCount.Clear(); _shadowLast.Clear();
             foreach (var tr in _open.ToList()) Close(tr, why, c == null ? tr.Entry : c.Close, c, nowUtc);
             foreach (var cd in _candidates.Values.ToList()) CloseCandidate(cd, why, "the session ended", c, nowUtc);
             if (_watch != null)
             {
                 Write("laya_watch_closed", new Dictionary<string, object> { { "reason", why }, { "candles", _watch.Candles }, { "opened_seq", _watch.FirstSeq }, { "model", _watch.Model } }, nowUtc, c == null ? (int?)null : c.Seq, c);
                 _watch = null;
+            }
+        }
+
+        /// <summary>
+        /// Switched-off models (model_watch): when one meets every rule on a closed candle it becomes a watch signal,
+        /// under the same discipline rules as a live model (MaxSignalsPerSession and MinBarsBetweenSignals, per model),
+        /// and is played out like the engine's signals. Never traded: this is the model's live track record.
+        /// </summary>
+        private void Shadows(CandleCard c, DateTime nowUtc)
+        {
+            if (c.Watch == null) return;
+            foreach (var w in c.Watch.Where(x => x.AllRequiredMet))
+            {
+                string model = w.Tag;
+                string key = KeyOf(w);
+                int count, last;
+                _shadowCount.TryGetValue(model, out count);
+                string skip = _open.Any(x => x.Source == "watch" && x.Model == model && x.Side == w.Side.ToString()) ? "already open: one at a time per model and side"
+                            : count >= _p.MaxSignalsPerSession ? string.Format(Inv, "{0} watch signals already this session (MaxSignalsPerSession)", count)
+                            : _shadowLast.TryGetValue(model, out last) && c.Seq - last < _p.MinBarsBetweenSignals ? string.Format(Inv, "only {0} candle(s) since its last watch signal (MinBarsBetweenSignals)", c.Seq - last)
+                            : null;
+                var d = SetupDetail(w);
+                d["key"] = key;
+                if (skip != null)
+                {
+                    d["reason"] = skip;
+                    Write("shadow_skipped", d, nowUtc, c.Seq, c);
+                    continue;
+                }
+                _shadowCount[model] = count + 1; _shadowLast[model] = c.Seq;
+                var tr = new Tracked
+                {
+                    Id = "watch-" + c.Seq + "-" + w.Model + "-" + w.Side, Source = "watch", Side = w.Side.ToString(), Model = model,
+                    Zone = w.Zone == null ? "" : w.Zone.Label, ZonePrice = w.Zone == null ? 0 : w.Zone.Price,
+                    Entry = w.Entry != 0 ? w.Entry : c.Close, Stop = w.Stop, Target = w.Target, StartSeq = c.Seq,
+                    ConfirmHigh = c.High, ConfirmLow = c.Low, Decision = "watch (switched off, not traded)"
+                };
+                _open.Add(tr);
+                d["id"] = tr.Id;
+                Write("shadow_signal_created", d, nowUtc, c.Seq, c);
             }
         }
 

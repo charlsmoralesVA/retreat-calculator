@@ -112,6 +112,9 @@ While Laya runs, the bridge writes a history of everything that happens on the c
   pillars, the tools her read rests on, and her invalidation level. Watches are followed until she promotes them to an
   alert, drops them or invalidates them. Alerts carry her entry, stop and target and are played out like the engine's
   signals.
+- **Every switched-off model's set-up** (watch signals). When a model that is off meets every rule, it is
+  followed like a live signal under the same discipline rules (one at a time per model and side, the session cap,
+  the spacing). It is never traded. This builds each model's live track record before you switch it on.
 - **Rule audits of her calls**:
   - alerts away from a zone, against the bias, on a candle without order flow, inside a compression, or after an
     effortless approach
@@ -129,10 +132,15 @@ The report starts with pass / check lines and is written to `reports/history/`. 
 - tool coverage, and which tools her reads rest on in each phase
 - the engine's funnel: in play, then why each set-up ended, then signals, decisions and outcomes
 - whether each of Fabio's confluences changed the results
+- the switched-off models' track record (targets, stops and R per model)
 - her watches, alerts and audits, and where she and the engine disagree
 - a timeline of every signal
 
-`GET /history?kind=signal_closed&limit=50` on the bridge shows the newest events live.
+`GET /history?kind=signal_closed,shadow_closed&limit=50` on the bridge shows the newest events live.
+
+On the dashboard, the **Signal history** panel lists the same thing as it happens. Each entry shows the engine's
+signals, Laya's alerts, the switched-off models' signals, the set-ups not taken and the audits, with the entry,
+stop, target and outcome in R. The buttons filter by type, and "Timeline and checks" opens each one's full record.
 
 ## Every Fabio tool, and where it comes from
 
@@ -230,7 +238,8 @@ python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /
 ## Switching engine models on (after a backtest)
 
 The trend models (MomentumTrend, ReloadTrend, Trapped), the structure models (LockedValue, Stair, GapFill), the deep-charts models (BandSqueeze, Explosion, DeltaPrint, DeepEffort), IVB-1 / IVB-2, the volume ledge, the 3-month composition zones and the delta-level zones are
-off by default. Laya still sees them on every candle (`model_watch`). Once a backtest on real trade data supports them:
+off by default. Laya still sees them on every candle (`model_watch`), and the history follows their set-ups as watch
+signals (see the QA history above). Check their live record there along with the backtest. Once a backtest on real trade data supports them:
 
 ```bash
 ./backtest.sh models --bars data/ES.bars.gz                      # each model alone, in- and out-of-sample

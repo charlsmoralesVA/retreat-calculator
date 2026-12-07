@@ -64,8 +64,16 @@ namespace FabioOrderflow.Tests
                 { "tools", new List<object> { "delta", "footprint", "big_trades" } }, { "entry", 101m }, { "stop", 99.5m }, { "target", 104m }
             }, now.AddSeconds(4), out err);
             // candle 12: drifts up; candle 13: target. The VAH short leaves its zone, the long at 106 breaks.
-            bridge.PublishCandle(Card(12, 101, 102, 100.5m, 101.75m, day));
-            bridge.PublishCandle(Card(13, 101.75m, 104.5m, 101.5m, 104, day));
+            // a switched-off model meets every rule on candle 12 (model_watch): followed as a watch signal, never traded
+            Func<SetupEvaluation> mom = () =>
+            {
+                var w = Ev(Side.Long, ZoneKind.TrendPullback, 101, true, true, true); w.Model = "MomentumTrend";
+                w.Entry = 101.75m; w.Stop = 100.75m; w.Target = 102.75m; return w;
+            };
+            var c12 = Card(12, 101, 102, 100.5m, 101.75m, day); c12.Watch = new List<SetupEvaluation> { mom() };
+            bridge.PublishCandle(c12);
+            var c13 = Card(13, 101.75m, 104.5m, 101.5m, 104, day); c13.Watch = new List<SetupEvaluation> { mom() };
+            bridge.PublishCandle(c13);
             // candle 14: a complete short set-up blocked by the discipline rules; Laya alerts short against the bias, no stop
             var d1 = Ev(Side.Short, ZoneKind.Vah, 105, true, true, true);
             var c14 = Card(14, 104, 105.25m, 103.75m, 104, day, d1);
@@ -109,6 +117,10 @@ namespace FabioOrderflow.Tests
             T.Expect(rules.Contains("alert_without_order_flow_evidence"), "audit: alert without order-flow evidence");
             T.Eq(2, kind("laya_review").Count, "one full review per candle (a second review of the same candle is not counted twice)");
             T.Expect(bridge.HistoryEvents(5, "signal_closed").Count == 1, "the bridge serves the history (/history)");
+            T.Expect(bridge.HistoryEvents(50, "signal_closed,laya_alert_closed").Count == 3, "and several kinds at once");
+            T.Expect(kind("shadow_signal_created").Count == 1 && s(kind("shadow_signal_created")[0], "model") == "MomentumTrend", "a switched-off model with every rule met becomes a watch signal");
+            T.Expect(kind("shadow_closed").Any(e => s(e, "outcome") == "target" && s(e, "r") == "1" && s(e, "model") == "MomentumTrend TRENDPULLBACK"), "and is played out: target, +1 R (its live track record)");
+            T.Expect(kind("shadow_skipped").Any(e => s(e, "reason").Contains("MinBarsBetweenSignals")), "the same discipline rules as a live model (spacing)");
 
             // the pillars of Fabio's model, used to count why set-ups fail
             T.Eq("bias", SignalHistory.Category("Bias supports Long"), "pillar: bias");

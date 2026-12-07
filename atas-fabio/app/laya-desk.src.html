@@ -127,6 +127,27 @@ button:disabled { opacity: .5; cursor: default }
 .setup pre { margin: 0; font: 12px/1.45 var(--f-mono); white-space: pre-wrap; color: var(--muted); max-height: 160px; overflow: auto; background: var(--panel-2); padding: 8px; border-radius: 6px }
 .setup .actions { display: flex; gap: 8px }
 .empty { padding: 14px; color: var(--muted) }
+.hfilters { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 4px }
+.hf { font-size: 12px; padding: 5px 10px; border-radius: 999px }
+.hf[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink) }
+.hist { list-style: none; margin: 0; padding: 0; max-height: 560px; overflow: auto }
+.hist > li { border-top: 1px solid var(--line); padding: 10px 14px; display: grid; grid-template-columns: 58px 1fr; gap: 4px 10px }
+.hist .t { font: 500 12px var(--f-mono); color: var(--muted) }
+.hist .t small { display: block; font-size: 10px }
+.hist .body { min-width: 0; display: flex; flex-direction: column; gap: 5px }
+.hist .head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.hist .ttl { font-weight: 600; font-size: 13px }
+.hist .levels { font: 500 12px var(--f-mono); display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--ink) }
+.hist .why { font-size: 12px; color: var(--muted); overflow-wrap: anywhere }
+.hist details summary { cursor: pointer; font-size: 12px; color: var(--muted) }
+.hist details ol { margin: 6px 0 0; padding: 0 0 0 16px; font: 12px/1.5 var(--f-mono); color: var(--muted) }
+.hist details li { overflow-wrap: anywhere }
+.chip.win { background: var(--buy-soft); color: var(--buy); border-color: var(--buy) }
+.chip.loss { background: var(--sell-soft); color: var(--sell); border-color: var(--sell) }
+.chip.open { background: var(--watch-soft); color: var(--watch); border-color: var(--watch) }
+.chip.violation { background: var(--sell-soft); color: var(--sell); border-color: var(--sell) }
+.chip.inconsistency { color: var(--warn); border-color: var(--warn) }
+.r.pos { color: var(--buy) } .r.neg { color: var(--sell) }
 
 /* console + ask */
 .console { margin: 0; padding: 10px 14px; font: 12px/1.5 var(--f-mono); white-space: pre-wrap; max-height: 220px; overflow: auto; color: var(--muted) }
@@ -206,6 +227,20 @@ button:disabled { opacity: .5; cursor: default }
         <span>▲▼ Laya alert</span><span>◆ engine set-up</span>
       </div>
       <ol class="tape" id="tape"></ol>
+    </section>
+
+    <section class="panel" id="histPanel" aria-labelledby="histTitle">
+      <header><h2 id="histTitle">Signal history</h2><span class="muted" id="histMeta">every signal, check and read, for QA</span></header>
+      <div class="hfilters" role="group" aria-label="Show">
+        <button type="button" class="hf" data-f="all" aria-pressed="true">All signals</button>
+        <button type="button" class="hf" data-f="engine" aria-pressed="false">Engine</button>
+        <button type="button" class="hf" data-f="laya" aria-pressed="false">Laya</button>
+        <button type="button" class="hf" data-f="watch" aria-pressed="false">Models on watch</button>
+        <button type="button" class="hf" data-f="nottaken" aria-pressed="false">Not taken</button>
+        <button type="button" class="hf" data-f="audit" aria-pressed="false">Audits</button>
+      </div>
+      <p class="note" id="histSum"></p>
+      <ol class="hist" id="hist"><li class="empty">The history fills in as the engine and Laya work through the session.</li></ol>
     </section>
    </div>
 
@@ -347,7 +382,7 @@ button:disabled { opacity: .5; cursor: default }
         if (lastC && S.seenAt[lastC.seq] == null) S.seenAt[lastC.seq] = Date.now();
         setPill("bridgePill", "bridgeText", "on", "Bridge: connected");
         $("startBtn").disabled = false;
-        notifyNew(); render(); updateTray();
+        notifyNew(); render(); updateTray(); pollHistory();
       })
       .catch(function (e) {
         setPill("bridgePill", "bridgeText", "off", "Bridge: offline");
@@ -501,7 +536,7 @@ button:disabled { opacity: .5; cursor: default }
     var reviewed = S.candles.filter(function (c) { return c.laya_review; }).length;
     $("tapeMeta").textContent = S.candles.length ? reviewed + " of the last " + S.candles.length + " candles read by Laya" : "Waiting for the first closed candle";
     if (!S.selected && S.candles.length) S.selected = S.candles[S.candles.length - 1].seq;
-    renderChart(); renderTape(); renderSetups(); renderPlan(); renderMap();
+    renderChart(); renderTape(); renderSetups(); renderPlan(); renderMap(); renderHistory();
     var sel = selectedCandle(); $("askFor").textContent = sel ? "about the " + hhmm(sel.time) + " candle" : "about the selected candle";
     if (S.fpLive && S.live && S.live.forming) renderLiveFootprint(); else renderFootprint(sel);
     $("fpLive").setAttribute("aria-pressed", String(!!S.fpLive));
@@ -610,6 +645,124 @@ button:disabled { opacity: .5; cursor: default }
       ol.appendChild(li);
     });
     if (!S.candles.length) ol.appendChild(el("li", "empty", "No closed candle yet. Each 5-minute candle appears here when it closes, with Laya's read."));
+  }
+
+  // ------------------------------------------------------------------ signal history (QA): GET /history on the bridge
+  var HIST_KINDS = ["signal_created", "signal_decision", "signal_warning", "signal_closed", "signal_blocked", "laya_alert_opened",
+    "laya_alert_closed", "laya_watch_opened", "laya_watch_closed", "shadow_signal_created", "shadow_closed", "candidate_closed", "audit"];
+  function pollHistory() {
+    if (S.mode !== "live" || S.histBusy || Date.now() - (S.histAt || 0) < 4000) return;
+    S.histBusy = true;
+    curl("/history?limit=1500&kind=" + HIST_KINDS.join("%2C"))
+      .then(function (j) { S.history = j.events || []; S.histAt = Date.now(); renderHistory(); })
+      .catch(function () {})
+      .then(function () { S.histBusy = false; });
+  }
+  function histItems() {
+    var items = {}, order = [];
+    var item = function (id, src) { if (!items[id]) { items[id] = { id: id, src: src, events: [] }; order.push(id); } return items[id]; };
+    (S.history || []).forEach(function (e, i) {
+      var k = e.kind;
+      if (k === "candidate_closed") { if (e.reason !== "became_signal") item("c" + i, "nottaken").events.push(e); return; }
+      if (k === "signal_blocked") { item("b" + i, "nottaken").events.push(e); return; }
+      if (k === "audit") { item("a" + i, "audit").events.push(e); return; }
+      if (k === "laya_watch_opened") { item("w" + e.seq, "lwatch").events.push(e); return; }
+      if (k === "laya_watch_closed") { item("w" + e.opened_seq, "lwatch").events.push(e); return; }
+      if (!e.id) return;
+      item(e.id, /^laya-/.test(e.id) ? "laya" : /^watch-/.test(e.id) ? "watch" : "engine").events.push(e);
+    });
+    return order.map(function (id) { return items[id]; });
+  }
+  function histLine(e) {
+    var k = e.kind, t = hhmm(e.bar_time) + "  ";
+    if (k === "signal_created" || k === "shadow_signal_created")
+      return t + "created: entry " + fmt(e.entry) + ", stop " + fmt(e.stop) + ", target " + fmt(e.target) + "; " + e.required_met + "/" + e.required_total + " rules, "
+        + e.confluence_met + "/" + e.confluence_total + " confluences" + (e.reason ? " - " + e.reason : "");
+    if (k === "signal_decision") return "Laya " + e.status + (e.seconds != null ? " in " + e.seconds + " s" : "") + (e.reason ? ": " + e.reason : "");
+    if (k === "signal_warning") return t + e.warning.replace(/_/g, " ") + ": " + e.detail;
+    if (/_closed$/.test(k) && e.outcome != null)
+      return t + "ended: " + e.outcome.replace(/_/g, " ") + " at " + fmt(e.exit) + " (" + (e.points >= 0 ? "+" : "") + fmt(e.points) + " points"
+        + (e.r != null ? ", " + (e.r >= 0 ? "+" : "") + fmt(e.r) + " R" : "") + "), best " + fmt(e.best_points) + ", worst " + fmt(e.worst_points) + ", " + e.candles + " candles";
+    if (k === "laya_alert_opened") return t + "alert (" + (e.confidence != null ? e.confidence + "%" : "?") + "): " + (e.read || "") + (e.invalid_if ? "  invalid if " + e.invalid_if : "");
+    if (k === "laya_watch_opened") return t + "watching" + (e.model ? " (" + e.model + ")" : "") + ": " + (e.read || "") + (e.invalid_if ? "  invalid if " + e.invalid_if : "");
+    if (k === "laya_watch_closed") return t + "watch ended: " + e.reason + " after " + e.candles + " candles" + (e.read ? " - " + e.read : "");
+    return t + k;
+  }
+  function renderHistory() {
+    var box = $("hist"); if (!box) return;
+    var f = S.histFilter || "all", all = histItems();
+    var sig = all.filter(function (x) { return x.src === "engine" || x.src === "laya" || x.src === "watch"; });
+    var closedOf = function (x) { return x.events.filter(function (e) { return /_closed$/.test(e.kind) && e.outcome != null; })[0]; };
+    var tally = function (src) {
+      var xs = sig.filter(function (x) { return x.src === src; }), w = 0, l = 0, o = 0, r = 0;
+      xs.forEach(function (x) { var c = closedOf(x); if (!c) o++; else if (c.outcome === "target") w++; else if (/^stop/.test(c.outcome)) l++; if (c && c.r != null) r += c.r; });
+      return xs.length + (xs.length ? " (" + w + " target, " + l + " stop" + (o ? ", " + o + " open" : "") + (w + l ? ", " + (r >= 0 ? "+" : "") + r.toFixed(1) + " R" : "") + ")" : "");
+    };
+    var viol = all.filter(function (x) { return x.src === "audit" && x.events[0].severity === "violation"; }).length;
+    $("histSum").textContent = "Engine signals " + tally("engine") + " · Laya alerts " + tally("laya") + " · models on watch " + tally("watch")
+      + " · not taken " + all.filter(function (x) { return x.src === "nottaken"; }).length + " · audit violations " + viol;
+    var show = all.filter(function (x) {
+      return f === "all" ? (x.src === "engine" || x.src === "laya" || x.src === "watch")
+           : f === "laya" ? (x.src === "laya" || x.src === "lwatch") : x.src === f;
+    }).reverse().slice(0, 80);
+    box.textContent = "";
+    if (!show.length) {
+      box.appendChild(el("li", "empty", S.mode !== "live" && !S.history ? "Signal history appears here when the bridge runs (live or practice)."
+        : f === "audit" ? "No audit findings: every call so far follows Fabio's rules." : "Nothing yet in this view."));
+      return;
+    }
+    var lastDay = (S.history[S.history.length - 1] || {}).bar_time;
+    lastDay = lastDay ? String(lastDay).substr(0, 10) : "";
+    show.forEach(function (x) {
+      var e0 = x.events[0], li = el("li"), body = el("div", "body"), head = el("div", "head");
+      var day = String(e0.bar_time || "").substr(0, 10);
+      var tc = el("div", "t", hhmm(e0.bar_time)); if (day && day !== lastDay) tc.appendChild(el("small", null, day.substr(5)));
+      li.appendChild(tc);
+      var side = e0.side || "";
+      var arrow = side === "Long" ? "▲ " : side === "Short" ? "▼ " : "";
+      if (x.src === "audit") {
+        head.appendChild(chip(e0.severity || "finding", e0.severity || ""));
+        head.appendChild(el("span", "ttl", (e0.rule || "").replace(/_/g, " ")));
+        body.appendChild(head); body.appendChild(el("div", "why", e0.message + " (Laya: " + e0.action + " / " + e0.phase + ")"));
+      } else if (x.src === "nottaken") {
+        head.appendChild(el("span", "ttl", arrow + (e0.tag || e0.model || "")));
+        head.appendChild(chip(e0.kind === "signal_blocked" ? "blocked" : e0.reason || "", e0.reason === "zone_broke" ? "loss" : ""));
+        if (e0.zone_price) head.appendChild(el("span", "muted mono", "@ " + fmt(e0.zone_price)));
+        body.appendChild(head);
+        body.appendChild(el("div", "why", e0.detail || e0.reason || ""));
+        if (e0.failed_categories && e0.failed_categories.length) body.appendChild(el("div", "why", "Fabio pillar not met: " + e0.failed_categories.join(", ")));
+      } else if (x.src === "lwatch") {
+        var cw = x.events.filter(function (e) { return e.kind === "laya_watch_closed"; })[0];
+        head.appendChild(chip("Laya watch", "watch")); head.appendChild(el("span", "ttl", e0.model || e0.phase || ""));
+        head.appendChild(chip(cw ? cw.reason.split(" (")[0] : "watching", cw ? (/promoted/.test(cw.reason) ? "win" : "") : "open"));
+        body.appendChild(head); body.appendChild(el("div", "why", (e0.read || "") + (e0.invalid_if ? "  Invalid if " + e0.invalid_if + "." : "")));
+      } else {
+        var c = closedOf(x), dec = x.events.filter(function (e) { return e.kind === "signal_decision"; })[0];
+        head.appendChild(chip(x.src === "engine" ? "engine" : x.src === "laya" ? "Laya alert" : "model on watch", x.src === "engine" ? "engine" : x.src === "laya" ? (side === "Long" ? "alert_long" : "alert_short") : "watch"));
+        head.appendChild(el("span", "ttl", arrow + (e0.tag || e0.model || (x.src === "laya" ? "alert" : ""))));
+        if (dec) head.appendChild(chip(dec.status, dec.status === "approved" ? "watch" : ""));
+        head.appendChild(chip(c ? c.outcome.split(" (")[0].replace(/_/g, " ") : "open", !c ? "open" : c.outcome === "target" ? "win" : /^stop/.test(c.outcome) ? "loss" : ""));
+        if (c) head.appendChild(el("span", "r mono " + (c.points >= 0 ? "pos" : "neg"), (c.r != null ? (c.r >= 0 ? "+" : "") + fmt(c.r) + " R  " : "") + (c.points >= 0 ? "+" : "") + fmt(c.points) + " pts"));
+        body.appendChild(head);
+        var lv = el("div", "levels");
+        lv.appendChild(el("span", null, "Entry " + fmt(e0.entry))); lv.appendChild(el("span", null, "Stop " + fmt(e0.stop))); lv.appendChild(el("span", null, "Target " + fmt(e0.target)));
+        if (e0.rr != null) lv.appendChild(el("span", "muted", "R:R " + fmt(e0.rr, 1)));
+        body.appendChild(lv);
+        if (x.src === "watch") body.appendChild(el("div", "why", "Switched off in the engine: never traded. This is its live track record."));
+        if (dec && dec.reason) body.appendChild(el("div", "why", "Laya: " + dec.reason));
+      }
+      if (x.src !== "audit") {
+        var det = el("details"), sum = el("summary", null, "Timeline and checks"), ol = el("ol");
+        x.events.forEach(function (e) { ol.appendChild(el("li", null, histLine(e))); });
+        var checks = (e0.checks || []).map(function (ch) { return (ch.state === "Met" ? "[x] " : ch.state === "NotMet" ? "[ ] " : "[?] ") + ch.name + (ch.required ? "" : " (confluence)") + (ch.detail ? " - " + ch.detail : ""); });
+        if (e0.failed_required) checks = e0.failed_required.map(function (n) { return "[ ] " + n; }).concat((e0.met_optional || []).map(function (n) { return "[x] " + n + " (confluence)"; }));
+        checks.forEach(function (t) { ol.appendChild(el("li", null, t)); });
+        if (e0.pillars) ol.appendChild(el("li", null, "Laya's pillars: " + Object.keys(e0.pillars).map(function (k) { return k + " " + e0.pillars[k]; }).join(", ")));
+        if (e0.tools) ol.appendChild(el("li", null, "Tools her read rests on: " + e0.tools.join(", ")));
+        det.appendChild(sum); det.appendChild(ol); body.appendChild(det);
+      }
+      li.appendChild(body); box.appendChild(li);
+    });
   }
 
   function renderSetups() {
@@ -919,7 +1072,7 @@ button:disabled { opacity: .5; cursor: default }
   // ------------------------------------------------------------------ start
   function showExample(reason) {
     S.mode = "example";
-    S.state = EX.state; S.candles = EX.candles; S.setups = EX.setups; S.plan = EX.plan || null;
+    S.state = EX.state; S.candles = EX.candles; S.setups = EX.setups; S.plan = EX.plan || null; S.history = EX.history || null;
     $("exampleBanner").hidden = false;
     if (reason) $("exampleText").textContent = reason;
     setPill("bridgePill", "bridgeText", "wait", "Bridge: example data");
@@ -935,6 +1088,13 @@ button:disabled { opacity: .5; cursor: default }
   $("optSave").onclick = saveOptions;
   $("stopAsk").onclick = function () { if (S.askCtl) S.askCtl.abort(); };
   $("fpLive").onclick = function () { S.fpLive = !S.fpLive; S.fpTouched = true; render(); };
+  Array.prototype.forEach.call(document.querySelectorAll(".hf"), function (b) {
+    b.onclick = function () {
+      S.histFilter = b.getAttribute("data-f");
+      Array.prototype.forEach.call(document.querySelectorAll(".hf"), function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+      renderHistory();
+    };
+  });
   Array.prototype.forEach.call(document.querySelectorAll(".heatctl button[data-win]"), function (b) {
     b.onclick = function () {
       S.heatWin = +b.dataset.win;

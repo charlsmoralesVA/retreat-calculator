@@ -225,6 +225,32 @@ def main() -> int:
         out("No closed signals yet.")
     out("")
 
+    # ---------------------------------------------------------------- 3b. switched-off models
+    out("## 3b. Switched-off models: live track record (watch signals, never traded)\n")
+    shc = by["shadow_closed"]
+    if by["shadow_signal_created"]:
+        out("Each model that met every rule on a closed candle, under the same discipline rules as a live model, played out "
+            "to its own target or stop. Compare with the engine's live signals before switching one on "
+            "(LAYA_ENGINE_SETTINGS).\n")
+        out("| model | watch signals | result | best / worst (avg points) |\n|---|---|---|---|")
+        groups = defaultdict(list)
+        for x in shc:
+            groups[x.get("model", "?")].append(x)
+        made = Counter(x.get("tag") or x.get("model") for x in by["shadow_signal_created"])
+        for k in sorted(set(groups) | set(made)):
+            v = groups.get(k, [])
+            avg = (f"{sum(x.get('best_points') or 0 for x in v) / len(v):.2f} / {sum(x.get('worst_points') or 0 for x in v) / len(v):.2f}"
+                   if v else "-")
+            out(f"| {k} | {made.get(k, len(v))} | {outcome_line(v)} | {avg} |")
+        live = [sclosed[i] for i in created if i in sclosed]
+        out(f"\nFor comparison, the engine's live signals: {outcome_line(live)}")
+        sk = Counter(x.get("reason", "").split(" (")[0] for x in by["shadow_skipped"])
+        if sk:
+            out("Held back by the discipline rules: " + ", ".join(f"{k} {v}" for k, v in sk.most_common()))
+    else:
+        out("No switched-off model met all its rules yet.")
+    out("")
+
     # ---------------------------------------------------------------- 4. Laya
     out("## 4. Laya\n")
     acts = Counter(r.get("action") for r in reviews)
@@ -267,16 +293,19 @@ def main() -> int:
     out("## 5. Signal timelines (newest last)\n")
     life = defaultdict(list)
     for e in ev:
-        if e.get("kind") in ("signal_created", "signal_decision", "signal_warning", "signal_closed", "laya_alert_opened", "laya_alert_closed") and e.get("id"):
+        if e.get("kind") in ("signal_created", "signal_decision", "signal_warning", "signal_closed", "laya_alert_opened", "laya_alert_closed",
+                             "shadow_signal_created", "shadow_closed") and e.get("id"):
             life[e["id"]].append(e)
     ids = sorted(life, key=lambda i: life[i][0].get("t", ""))[-a.timelines:]
     for i in ids:
         first = life[i][0]
         title = first.get("tag") or first.get("model") or ("Laya alert" if first.get("kind") == "laya_alert_opened" else "")
+        if first.get("kind") == "shadow_signal_created":
+            title = "watch signal (switched off, not traded): " + title
         out(f"### {i}: {first.get('side', '')} {title} at {first.get('bar_time', '')}")
         for e in life[i]:
             k = e["kind"]
-            if k == "signal_created":
+            if k in ("signal_created", "shadow_signal_created"):
                 met = [c["name"] for c in e.get("checks", []) if c.get("state") == "Met"]
                 out(f"- {e.get('bar_time')} created: entry {e.get('entry')}, stop {e.get('stop')}, target {e.get('target')}, R:R {e.get('rr')}; "
                     f"{e.get('required_met')}/{e.get('required_total')} required, {e.get('confluence_met')}/{e.get('confluence_total')} confluences ({'; '.join(met)})")
@@ -305,7 +334,8 @@ def main() -> int:
     print(f"Laya QA history - {prod}, {len(sessions)} sessions ({sessions[0]} to {sessions[-1]}), {n} candles, {len(ev)} events")
     for name, good, detail in checks:
         print(f"  {'PASS ' if good else 'CHECK'}  {name}: {detail}")
-    print(f"  set-ups in play {len(opened)}, signals {len(created)}, blocked {len(blocked)}, Laya alerts {len(alerts)}, audit findings {len(audits)}")
+    print(f"  set-ups in play {len(opened)}, signals {len(created)}, blocked {len(blocked)}, Laya alerts {len(alerts)}, "
+          f"watch signals {len(by['shadow_signal_created'])}, audit findings {len(audits)}")
     print(f"Report: {dest}")
     return 0
 

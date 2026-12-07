@@ -15,6 +15,7 @@ using FabioOrderflow.Core;
 //   fabio-bridge-demo --ticks trades.csv --tick-size 0.25 --minutes 5 --rth 09:30-16:00   your own trade history
 //   options: --port 8766 --token SECRET --timeout 90 --speed 20 (bars per second) --hold (keep serving at the end)
 //            --review-timeout 120   wait up to 120 s for Laya's read of EVERY candle (use with laya_runner.py)
+//            --history-dir DIR      the practice QA history (default data/practice/history; 'none' = off)
 namespace FabioOrderflow.BridgeDemo
 {
     internal static class Program
@@ -70,6 +71,8 @@ namespace FabioOrderflow.BridgeDemo
             double speed = double.Parse(get("--speed", "20"), inv);
 
             var bridge = new LayaBridge { ApprovalTimeoutSeconds = int.Parse(get("--timeout", "90"), inv) };
+            string histDir = get("--history-dir", Path.Combine("data", "practice", "history"));   // practice QA history, apart from the live one
+            if (histDir != "none") bridge.History = new SignalHistory(histDir, "PRACTICE", p);
             using (var server = new BridgeServer(bridge, port, get("--token", "")))
             {
                 if (!server.Start()) { Console.Error.WriteLine(server.LastError); return 1; }
