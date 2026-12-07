@@ -26,6 +26,12 @@ namespace FabioOrderflow.Core
         public bool InCompression;                   // the last SqueezeBars bars balance in a narrow range ("don't diddle in the middle")
         /// <summary>Switched-off models / zones whose rules are met (all rules met) on this candle: shown, never traded.</summary>
         public List<SetupEvaluation> Watch;
+        /// <summary>Every evaluation of the switched-on models on this closed candle (for the signal history; not sent to Laya).</summary>
+        public List<SetupEvaluation> Considered;
+        /// <summary>"signal", "blocked: ..." when the best evaluation met every rule but a discipline rule held it back, or "".</summary>
+        public string Gate = "";
+        /// <summary>Closed in real time (false: rebuilt from replayed trades or history after a start). Set by the host.</summary>
+        public bool? Live;
         // footprint
         public decimal BarPoc, MaxAskPrice, MaxAskVolume, MaxBidPrice, MaxBidVolume;
         public decimal BidShareAtLow, AskShareAtHigh;         // share of the bar's selling printed in the bottom rows / buying in the top rows

@@ -27,13 +27,24 @@ def candle_answer(prompt: str) -> dict:
         ctx = c.get("context", {})
         if c.get("engine_signal"):
             reviews.append({"seq": c["seq"], "action": "alert_long", "phase": "setup_long", "confidence": 75, "model": "value-area fade",
-                            "read": f"Buyers won the body at {ctx.get('nearest_zone')} after sellers were absorbed.", "next": "hold above the zone"})
+                            "read": f"Buyers won the body at {ctx.get('nearest_zone')} after sellers were absorbed.", "next": "hold above the zone",
+                            "pillars": {"bias": "ok", "location": "ok", "approach": "ok", "battle": "ok"},
+                            "tools": ["delta", "footprint", "big_trades", "profile"]})
+            close = float(c.get("bar", {}).get("close") or 0)
+            zone = float(ctx.get("nearest_zone_price") or close)
+            if close:
+                stop = min(zone, close) - 1.0
+                reviews[-1].update({"entry": close, "stop": stop, "target": close + 2 * (close - stop),
+                                    "invalid_if": f"close below {stop}"})
         elif (ctx.get("distance_to_zone_ticks") or 99) < 8:
             reviews.append({"seq": c["seq"], "action": "watch", "phase": "approaching_zone", "confidence": 40,
-                            "read": f"Price near {ctx.get('nearest_zone')}; watching who wins.", "next": "absorption at the zone"})
+                            "read": f"Price near {ctx.get('nearest_zone')}; watching who wins.", "next": "absorption at the zone",
+                            "pillars": {"bias": "ok", "location": "ok", "approach": "ok", "battle": "forming"},
+                            "tools": ["profile", "approach", "delta"], "invalid_if": "close through the zone"})
         else:
             reviews.append({"seq": c["seq"], "action": "wait", "phase": "away_from_zones", "confidence": 10,
-                            "read": "In the middle, no zone: nothing to do.", "next": ""})
+                            "read": "In the middle, no zone: nothing to do.", "next": "",
+                            "pillars": {"bias": "ok", "location": "no", "approach": "n/a", "battle": "n/a"}, "tools": ["profile"]})
     decisions = [{"id": i, "approve": True, "reason": "Fake Laya: three pillars line up."} for i in ids]
     return {"setup_decisions": decisions, "reviews": reviews}
 

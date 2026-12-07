@@ -147,6 +147,7 @@ namespace FabioOrderflow.Atas
                         // the book is live: attach it only to the candle that has just closed, never to history
                         if (live && _feed.Book.HasData)
                             c.Liquidity = _feed.Book.Snapshot(c.Close, InstrumentInfo.TickSize, BookRangeTicks, 3, c.Low, c.High);
+                        c.Live = live;
                         _bridge.PublishCandle(c);
                     }
 
@@ -177,6 +178,7 @@ namespace FabioOrderflow.Atas
                         path = Path.Combine(dir, "journal.jsonl");
                     }
                     _bridge.JournalPath = path;
+                    _bridge.History = new Core.SignalHistory(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? "", "history"), InstrumentInfo.Instrument, _feed.P);
                 }
                 catch (Exception) { /* journal stays in memory only */ }
             }

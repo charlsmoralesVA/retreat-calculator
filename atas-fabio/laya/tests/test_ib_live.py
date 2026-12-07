@@ -170,6 +170,23 @@ def main() -> int:
                         capture_output=True, text=True, timeout=60)
     ok(sc.returncode == 0 and "candles read" in sc.stdout and " 0 of " not in sc.stdout,
        "the scorecard grades Laya's reads from the journal and the live candles")
+    hist = []
+    for f in sorted((tmp / "history").glob("history-ES-*.jsonl")):
+        hist += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+    kinds = {}
+    for e in hist:
+        kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
+    ok(kinds.get("candle", 0) >= 10 and kinds.get("laya_review", 0) >= 10,
+       f"the QA history records every candle and every read of Laya ({kinds.get('candle', 0)} candles, {kinds.get('laya_review', 0)} reads)")
+    ok(any(isinstance(e.get("pillars"), dict) and e.get("tools") for e in hist if e["kind"] == "laya_review"),
+       "her reads carry her pillars and the tools they rest on")
+    ok(all("tools" in e and "tools_missing" in e for e in hist if e["kind"] == "candle"), "each candle records the tools that had data")
+    hr = subprocess.run([sys.executable, str(HERE.parent / "history_report.py"), "--product", "ES", "--dir", str(tmp / "history"),
+                         "--out", str(tmp / "history-report.md")], capture_output=True, text=True, timeout=60)
+    ok(hr.returncode == 0 and (tmp / "history-report.md").exists() and "Checks at a glance" in (tmp / "history-report.md").read_text(),
+       "the history report is built from the recorded history")
+    if hr.returncode:
+        print(hr.stdout, hr.stderr)
     ok("after the close" in rtext and reviews, f"Laya read the candles as they closed ({len(reviews)} reviewed)")
     print("PASS" if fails == 0 else f"{fails} FAILED", f"(logs in {tmp})")
     return 1 if fails else 0

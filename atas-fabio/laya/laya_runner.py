@@ -162,6 +162,23 @@ def clean_review(r: dict, model: str) -> dict:
         out["confidence"] = max(0, min(100, int(r.get("confidence", 0))))
     except (TypeError, ValueError):
         out["confidence"] = 0
+    # for the QA history: her four-pillar account, the tools her read rests on, and her plan when she alerts / watches
+    p = r.get("pillars")
+    if isinstance(p, dict):
+        out["pillars"] = {k: str(p.get(k, "")).strip().lower()[:24] for k in ("bias", "location", "approach", "battle")}
+    t = r.get("tools")
+    if isinstance(t, list):
+        out["tools"] = [str(x).strip().lower().replace(" ", "_")[:24] for x in t if str(x).strip()][:12]
+    for k in ("entry", "stop", "target"):
+        try:
+            v = float(r.get(k))
+            if v > 0:
+                out[k] = v
+        except (TypeError, ValueError):
+            pass
+    inv = str(r.get("invalid_if", "") or "").strip()
+    if inv:
+        out["invalid_if"] = inv[:120]
     return out
 
 

@@ -57,6 +57,8 @@ namespace FabioOrderflow.Core
         public int ApprovalTimeoutSeconds = 90;   // Laya's warm session decides in about 2-5 s; a slow fallback read takes 10-60 s
         public string JournalPath;            // optional JSON-lines file
         public int MaxKept = 500;
+        /// <summary>Optional QA history of every candle, candidate, signal, decision and Laya read (see SignalHistory).</summary>
+        public SignalHistory History;
 
         public SetupTicket Publish(SetupEvaluation s, string instrument, DateTime nowUtc, bool needsApproval)
         {
@@ -71,6 +73,7 @@ namespace FabioOrderflow.Core
                 _tickets.Add(t);
                 if (_tickets.Count > MaxKept) _tickets.RemoveAt(0);
                 Log("setup", t.ToJson(), nowUtc);
+                if (History != null) History.OnSetup(t, nowUtc);
                 Monitor.PulseAll(_lock);
                 return t;
             }
@@ -89,6 +92,7 @@ namespace FabioOrderflow.Core
                 t.Reason = reason ?? "";
                 t.DecidedUtc = nowUtc;
                 Log("decision", t.ToJson(), nowUtc);
+                if (History != null) History.OnDecision(t, nowUtc);
                 Monitor.PulseAll(_lock);
                 error = null;
                 return true;
@@ -259,6 +263,12 @@ namespace FabioOrderflow.Core
             }
         }
 
+        /// <summary>The newest QA history events (all kinds, or one kind such as "signal_closed").</summary>
+        public List<Dictionary<string, object>> HistoryEvents(int limit, string kind)
+        {
+            lock (_lock) return History == null ? new List<Dictionary<string, object>>() : History.Recent(limit, kind);
+        }
+
         public List<Dictionary<string, object>> Journal(int limit)
         {
             lock (_lock) return _journal.Skip(Math.Max(0, _journal.Count - Math.Max(1, limit))).ToList();
@@ -271,6 +281,7 @@ namespace FabioOrderflow.Core
                 {
                     t.Status = TicketStatus.Expired; t.Reason = "no decision within " + ApprovalTimeoutSeconds + " s"; t.DecidedUtc = nowUtc;
                     Log("expired", t.ToJson(), nowUtc);
+                    if (History != null) History.OnDecision(t, nowUtc);
                 }
         }
 
@@ -312,6 +323,8 @@ namespace FabioOrderflow.Core
                     c.PublishedUtc = i >= 0 && _cards[i].PublishedUtc != default(DateTime) ? _cards[i].PublishedUtc : DateTime.UtcNow;
                 if (i >= 0) _cards[i] = c; else _cards.Add(c);
                 while (_cards.Count > MaxCandles) _cards.RemoveAt(0);
+                ExpireLocked(DateTime.UtcNow);
+                if (History != null) History.OnCandle(c, DateTime.UtcNow);
                 Monitor.PulseAll(_lock);
             }
         }
@@ -374,6 +387,8 @@ namespace FabioOrderflow.Core
                 _reviews[seq] = review;
                 foreach (var old in _reviews.Keys.Where(x => !_cards.Any(c => c.Seq == x)).ToList()) _reviews.Remove(old);
                 Log("candle_review", review, nowUtc);
+                if (History != null && !provisional)
+                    History.OnReview(card, review, _tickets.Where(x => x.Setup != null && x.Setup.ConfirmGlobalIndex == seq).ToList(), nowUtc);
                 Monitor.PulseAll(_lock);
                 error = null;
                 return true;

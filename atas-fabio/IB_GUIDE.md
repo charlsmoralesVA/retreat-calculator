@@ -84,6 +84,56 @@ every other candle as the baseline. It also plays out each engine set-up Laya ap
 and target, which shows what her vetoes saved or missed. It reads only what was recorded live. Judge it after several
 weeks, not days.
 
+## The QA history: every signal, every check, every read
+
+While Laya runs, the bridge writes a history of everything that happens on the chart to
+`data/live/history/history-NQ-<date>.jsonl`, one file per session. It works the same with IB, Databento and ATAS
+(next to the ATAS journal). The history holds:
+
+- **Every candle**, with the tools that had data and what was missing: footprint, delta, big trades, imbalances, the
+  order book walls, the profile, VWAP, IB and composition. Each candle is also marked live or replayed.
+- **Every set-up the engine had in play**, from the candle it first appeared with all of its checks. Each change
+  ("Losing side absorbed" becomes met) is recorded, and so is how it ended. The possible endings are:
+  - `became_signal`
+  - `blocked`: a discipline rule held it back, such as 3 set-ups already this session
+  - `not_chosen`: another set-up ranked higher
+  - `zone_broke`: the zone failed (invalidated)
+  - `left_zone`: price left without a set-up
+  - `absorption_expired`: absorption, but no winner in time
+  - `conditions_not_met`: the rules that failed are named
+  - `session_end`
+
+  Each failed rule is filed under Fabio's pillar: bias, location, approach, battle or risk.
+- **Every signal** from its creation, with the full checklist, entry, stop, target and R:R. Laya's decision is
+  recorded with its reason and timing. Warnings are recorded on the way: `winner_failed` when the confirmation candle's
+  extreme is taken out, and `zone_retested`. So is how it ended: target, stop (the zone broke) or the session end, in
+  points and R.
+- **Every read by Laya.** Each read records her action, phase, model and confidence. It also records her account of the
+  pillars, the tools her read rests on, and her invalidation level. Watches are followed until she promotes them to an
+  alert, drops them or invalidates them. Alerts carry her entry, stop and target and are played out like the engine's
+  signals.
+- **Rule audits of her calls**:
+  - alerts away from a zone, against the bias, on a candle without order flow, inside a compression, or after an
+    effortless approach
+  - alerts without all four pillars, without a stop and target, with the stop not beyond the zone, or with R:R below 1
+  - a battle or set-up read without order-flow evidence
+  - citing a tool that had no data
+  - approving a set-up her own read disagrees with
+
+```bash
+python3 laya/history_report.py --product NQ              # all sessions;  --days 5;  --day 2026-12-08
+```
+
+The report starts with pass / check lines and is written to `reports/history/`. It covers:
+
+- tool coverage, and which tools her reads rest on in each phase
+- the engine's funnel: in play, then why each set-up ended, then signals, decisions and outcomes
+- whether each of Fabio's confluences changed the results
+- her watches, alerts and audits, and where she and the engine disagree
+- a timeline of every signal
+
+`GET /history?kind=signal_closed&limit=50` on the bridge shows the newest events live.
+
 ## Every Fabio tool, and where it comes from
 
 | Fabio's tool | From IB | How |

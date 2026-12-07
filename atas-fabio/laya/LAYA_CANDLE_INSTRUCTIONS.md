@@ -79,11 +79,24 @@ only approve or veto.
   "reviews": [
     {"seq": 1234, "action": "watch", "phase": "battle_at_zone", "confidence": 55, "model": "value-area fade",
      "read": "at most 30 words: who is in control and why (effort vs result, footprint, location, value, VWAP, CVD).",
-     "next": "at most 12 words: what would confirm or invalidate (prices)"}
+     "next": "at most 12 words: what would confirm or invalidate (prices)",
+     "pillars": {"bias": "ok", "location": "ok", "approach": "ok", "battle": "forming"},
+     "tools": ["delta", "footprint", "profile"],
+     "invalid_if": "close below 21480.00"}
   ]
 }
 ```
 One review per new candle (same `seq` values you were given). `setup_decisions` empty if none are pending.
+
+The last keys feed the QA history, which checks every call against Fabio's model. Keep them short:
+- `pillars`: your own account of Fabio's three pillars on this candle, with confirmation split into the approach
+  (reactor) and the battle of orders: `ok`, `no`, `forming` (battle under way) or `n/a`.
+  An alert needs all four `ok`.
+- `tools`: the tools your read actually rests on, from `delta`, `footprint`, `big_trades`, `absorption`, `cvd`,
+  `book`, `profile`, `vwap`, `ib`, `composition`, `delta_levels`, `approach`, `model_watch`. List only what you used.
+- `invalid_if`: the price or event that would kill the idea (with `watch` and alerts).
+- With `alert_long` / `alert_short` also give `"entry"`, `"stop"` (just beyond the zone) and `"target"` as numbers.
+  Your alert is then followed on the next candles like the engine's set-ups (target, stop, or your `invalidated` phase).
 Write the keys in this order and keep it short: your decisions and your verdict (action, phase) are sent to the trader
 and the strategy while you are still writing the read, so decide first, then explain.
 This is decision support, not financial advice.

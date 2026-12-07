@@ -214,6 +214,12 @@ namespace FabioOrderflow.Core
             if (method == "GET" && path == "/reviews")
                 return Json.Write(new Dictionary<string, object> { { "reviews", _bridge.Reviews(Int(req.QueryString["limit"], 20)).Cast<object>().ToList() } });
 
+            if (method == "GET" && path == "/history")
+            {
+                string kind = req.QueryString["kind"];
+                return Json.Write(new Dictionary<string, object> { { "events", _bridge.HistoryEvents(Int(req.QueryString["limit"], 200), string.IsNullOrEmpty(kind) ? null : kind).Cast<object>().ToList() } });
+            }
+
             if (method == "GET" && path == "/journal")
                 return Json.Write(new Dictionary<string, object> { { "events", _bridge.Journal(Int(req.QueryString["limit"], 50)).Cast<object>().ToList() } });
 

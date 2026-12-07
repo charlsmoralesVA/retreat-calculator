@@ -146,6 +146,7 @@ namespace FabioOrderflow.LiveFeed
 
                 _bridge = new LayaBridge { ApprovalTimeoutSeconds = int.Parse(get("--timeout", "90"), Inv) };
                 _bridge.JournalPath = Path.Combine(cacheDir, "journal-" + _instrument + ".jsonl");
+                _bridge.History = new SignalHistory(Path.Combine(cacheDir, "history"), _instrument, _p);   // the QA history (laya/history_report.py)
                 using (var server = new BridgeServer(_bridge, int.Parse(get("--port", "8766"), Inv), get("--token", "")))
                 {
                     server.ExtraGet = LiveEndpoint;
@@ -502,6 +503,7 @@ namespace FabioOrderflow.LiveFeed
                     if (!today) continue;                                   // only today's candles go to Laya and the tape
                     bool bookFresh = _book.HasData && _live && (DateTime.UtcNow - _lastBookUtc).TotalSeconds < 10;
                     if (bookFresh) c.Liquidity = _book.Snapshot(c.Close, _p.TickSize, 20, 3, c.Low, c.High);
+                    c.Live = _live;
                     _bridge.PublishCandle(c);
                 }
             }

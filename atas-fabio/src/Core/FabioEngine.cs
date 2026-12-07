@@ -370,6 +370,8 @@ namespace FabioOrderflow.Core
         }
 
         private List<SetupEvaluation> _lastWatch = new List<SetupEvaluation>();
+        private List<SetupEvaluation> _lastConsidered = new List<SetupEvaluation>();
+        private string _lastGate = "";
 
         private SetupEvaluation Evaluate(int k, bool closed)
         {
@@ -389,11 +391,13 @@ namespace FabioOrderflow.Core
             };
 
             SetupEvaluation best = null;
+            var considered = new List<SetupEvaluation>();
             Action<SetupEvaluation> consider = ev =>
             {
                 if (ev == null) return;
                 ev.Closed = closed;
                 ev.ConfirmGlobalIndex = _rthGlobal[k];
+                if (closed && !Lean) considered.Add(ev);
                 if (IsBetter(ev, best, price)) best = ev;
             };
             foreach (var z in zones)                       // zone models, in zone order (ties resolve as they always did)
@@ -411,14 +415,23 @@ namespace FabioOrderflow.Core
                 foreach (var w in _lastWatch) w.Closed = true;
             }
 
-            if (closed && best != null && best.AllRequiredMet
-                && _signalsThisSession < _p.MaxSignalsPerSession
-                && k - _lastSignalRth >= _p.MinBarsBetweenSignals
-                && best.AbsorbIndex != _lastSignalAbsorb)
+            string gate = "";
+            if (closed && best != null && best.AllRequiredMet)
             {
-                _signalsThisSession++; _lastSignalRth = k; _lastSignalAbsorb = best.AbsorbIndex;
-                _pending.Add(best);
+                if (_signalsThisSession >= _p.MaxSignalsPerSession)
+                    gate = string.Format("blocked: {0} set-ups already this session (MaxSignalsPerSession {0}, \"not a machine gun\")", _p.MaxSignalsPerSession);
+                else if (k - _lastSignalRth < _p.MinBarsBetweenSignals)
+                    gate = string.Format("blocked: only {0} candle(s) since the last set-up (MinBarsBetweenSignals {1})", k - _lastSignalRth, _p.MinBarsBetweenSignals);
+                else if (best.AbsorbIndex == _lastSignalAbsorb)
+                    gate = "blocked: same absorption candle as the previous set-up";
+                else
+                {
+                    gate = "signal";
+                    _signalsThisSession++; _lastSignalRth = k; _lastSignalAbsorb = best.AbsorbIndex;
+                    _pending.Add(best);
+                }
             }
+            if (closed && !Lean) { _lastConsidered = considered; _lastGate = gate; }
             return best;
         }
 
@@ -429,7 +442,7 @@ namespace FabioOrderflow.Core
             {
                 Seq = _rthGlobal[k], Time = b.Time, Session = _rthKey[k],
                 Open = b.Open, High = b.High, Low = b.Low, Close = b.Close, Volume = b.Volume, Delta = b.Delta,
-                BigBuys = b.BigBuys, BigSells = b.BigSells, Checklist = best, Watch = _lastWatch
+                BigBuys = b.BigBuys, BigSells = b.BigSells, Checklist = best, Watch = _lastWatch, Considered = _lastConsidered, Gate = _lastGate
             };
             var stats = BarStats.Rolling(_rth, k, _p.StatsWindow);
             c.HasFlow = b.HasFlow;
