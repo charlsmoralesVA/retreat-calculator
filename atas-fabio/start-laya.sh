@@ -80,7 +80,7 @@ if [ $DATABENTO = 1 ] || [ $IB = 1 ]; then
   FEED=$!
   GAMMA=""
   if [ -n "${FLASHALPHA_API_KEY:-}" ] || security find-generic-password -s laya-flashalpha >/dev/null 2>&1; then
-    python3 -u "$ROOT/laya/gamma_feed.py" --symbol "${LAYA_GAMMA_SYMBOL:-SPX}" >>/tmp/fabio-gamma.log 2>&1 &
+    python3 -u "$ROOT/laya/gamma_feed.py" --symbol "${LAYA_GAMMA_SYMBOL:-auto}" >>/tmp/fabio-gamma.log 2>&1 &
     GAMMA=$!
     echo "gamma levels from FlashAlpha every 30 min in the session (log: /tmp/fabio-gamma.log)"
   fi

@@ -94,7 +94,7 @@ namespace FabioOrderflow.LiveFeed
             DateTime _lastTradeUtc = DateTime.MinValue, _lastBookUtc = DateTime.MinValue, _lastEventLocal = DateTime.MinValue;
             double _lagMs = double.NaN;
             long _trades, _ignored;
-            string _feedError = "", _feedNote = "";
+            string _feedError = "", _feedNote = "", _feedInfo = "";   // _feedInfo: the feed's own last info line (a test feed says so here)
             readonly List<double> _closeDelays = new List<double>();
             int _restarts;
             bool _skewWarned;
@@ -347,7 +347,7 @@ namespace FabioOrderflow.LiveFeed
                         if (!_live) Log("feed is LIVE (real time): candles now close on the clock at each " + _minutes + "-minute boundary");
                         _live = true; _feedError = ""; _backoff = 2;
                         break;
-                    case "info": Log("feed: " + d.GetValueOrDefault("msg")); break;
+                    case "info": _feedInfo = Convert.ToString(d.GetValueOrDefault("msg"), Inv) ?? ""; Log("feed: " + _feedInfo); break;
                     case "error":
                         _feedError = Convert.ToString(d.GetValueOrDefault("msg"), Inv);
                         Log("FEED ERROR: " + _feedError);
@@ -504,6 +504,14 @@ namespace FabioOrderflow.LiveFeed
                     bool bookFresh = _book.HasData && _live && (DateTime.UtcNow - _lastBookUtc).TotalSeconds < 10;
                     if (bookFresh) c.Liquidity = _book.Snapshot(c.Close, _p.TickSize, 20, 3, c.Low, c.High);
                     c.Live = _live;
+                    if (_live)
+                    {
+                        // the candle's big trades with their price (the same prints as the chart's bubbles), for Laya
+                        decimal t0 = UnixMs(ToUtc(c.Time)), t1 = UnixMs(ToUtc(c.Time.AddMinutes(_minutes)));
+                        lock (_heatLock)
+                            c.BigTrades = _bigs.Where(x => (decimal)x[0] >= t0 && (decimal)x[0] < t1)
+                                               .Select(x => new object[] { x[1], x[2], x[3] }).ToList();
+                    }
                     _bridge.PublishCandle(c);
                 }
             }
@@ -544,6 +552,10 @@ namespace FabioOrderflow.LiveFeed
                 _book.CopyTo(bids, asks);
                 if (bids.Count > 0) { d["bid"] = bids[0].Key; d["bid_size"] = bids[0].Value; }
                 if (asks.Count > 0) { d["ask"] = asks[0].Key; d["ask_size"] = asks[0].Value; }
+                // the engine's market map including the forming candle (VWAP and bands, developing value, CVD, delta levels):
+                // the same object /state publishes, here every 250 ms so the chart's forming candle never lags the engine
+                if (_st != null && _st.Map != null) d["market_map"] = _st.Map.ToJson();
+                if (_engine != null && _st != null && _st.InRth) d["profile"] = _engine.DevelopingProfileRows();
                 var cur = _agg == null ? null : _agg.Current();
                 if (cur != null)
                 {
@@ -591,7 +603,7 @@ namespace FabioOrderflow.LiveFeed
                     { "lag_ms", double.IsNaN(_lagMs) ? null : (object)(decimal)Math.Round(_lagMs) },
                     { "trades", _trades }, { "book_levels", _book.Levels },
                     { "close_delay_s_median", _closeDelays.Count == 0 ? null : (object)(decimal)Math.Round(_closeDelays.OrderBy(x => x).ElementAt(_closeDelays.Count / 2), 2) },
-                    { "restarts", _restarts }, { "quiet", quiet }, { "error", _feedError }, { "note", _feedNote },
+                    { "restarts", _restarts }, { "quiet", quiet }, { "error", _feedError }, { "note", _feedNote }, { "info", _feedInfo },
                     { "candle_minutes", _minutes }, { "history_bars", _bars.Count }
                 };
                 if (cur != null)

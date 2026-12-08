@@ -485,6 +485,14 @@ namespace FabioOrderflow.Core
                     if (z.Candidate != Side.None && (near == null || Math.Abs(z.Price - b.Close) < Math.Abs(near.Price - b.Close))) near = z;
                 }
                 if (level != null) { c.NearestLevel = level.Label; c.NearestLevelPrice = level.Price; }
+                // absorption on this candle at any trade zone: the exact test the set-up checklists use (effort, no result,
+                // at the zone), against the baseline a confirmation on the next candle would use
+                var absStats = BarStats.Rolling(_rth, Math.Max(0, k + 1 - _p.MaxConfirmBars - _p.ApproachBars), _p.StatsWindow);
+                if (b.HasFlow && absStats.DeltaCount >= _p.MinStatsBars && absStats.AvgAbsDelta > 0 && absStats.AvgRange > 0)
+                    foreach (var z in zones)
+                        if (z.Candidate != Side.None && BattleOfOrders.IsAbsorption(b, z.Candidate, z.Price, absStats, _p)
+                            && !c.Absorption.Any(x => x.Side == z.Candidate && x.Price == z.Price))
+                            c.Absorption.Add(new AbsorptionMark { Side = z.Candidate, Price = z.Price, Zone = z.Label, DeltaVsAvg = b.Delta / absStats.AvgAbsDelta });
                 if (near != null)
                 {
                     c.NearestZone = near.Label; c.NearestZonePrice = near.Price; c.NearestZoneSide = near.Candidate.ToString();
@@ -549,6 +557,20 @@ namespace FabioOrderflow.Core
             }
             st.Map = BuildMap(st, inRth);
             return st;
+        }
+
+        /// <summary>
+        /// Today's developing volume profile, tick by tick, including the forming candle: [price, volume] low to high.
+        /// The profile the developing VAH / POC / VAL are computed from (for the dashboard's chart). Empty outside the session.
+        /// </summary>
+        public List<object> DevelopingProfileRows()
+        {
+            var res = new List<object>();
+            if (Lean || _rth.Count == 0 || _curKey == null) return res;
+            var dev = DevelopingProfile(_rth.Count - 1);
+            if (dev.IsEmpty) return res;
+            foreach (var px in dev.Prices) res.Add(new List<object> { px, dev.VolumeAt(px) });
+            return res;
         }
 
         /// <summary>Developing profile of the current session through bar k (completed bars plus bar k itself).</summary>

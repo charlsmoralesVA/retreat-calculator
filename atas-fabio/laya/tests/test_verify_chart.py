@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Tests of laya/verify_chart.py: python3 laya/tests/test_verify_chart.py
+1. its own recomputations (value area, imbalances) on hand-made data
+2. it catches wrong data: a candle whose volume, delta or ladder disagree, a crossed book, a bubble outside its candle,
+   S&P gamma levels on an NQ bridge, a test feed presented as live
+3. on the practice bridge (fabio-bridge-demo, engine on synthetic sessions) every recomputation matches the engine
+4. on fabio-live with the fake feed: the live profile, value area, VWAP, heatmap and bubbles match, and the source is
+   flagged as a test feed (not a market)
+Needs dotnet (builds the demo and fabio-live if missing). No Claude usage."""
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+import verify_chart as V  # noqa: E402
+
+fails = 0
+
+
+def ok(cond, what):
+    global fails
+    print(("  ok   " if cond else "  FAIL ") + what, flush=True)
+    if not cond:
+        fails += 1
+
+
+def states(fn, *args):
+    V.results.clear()
+    fn(*args)
+    return [r[0] for r in V.results], list(V.results)
+
+
+def get(port, path):
+    with urllib.request.urlopen(f"http://localhost:{port}{path}", timeout=5) as r:
+        return json.loads(r.read().decode())
+
+
+def wait(port, secs=60):
+    for _ in range(secs * 4):
+        try:
+            get(port, "/health"); return True
+        except Exception:  # noqa: BLE001
+            time.sleep(0.25)
+    return False
+
+
+def main() -> int:
+    print("Chart accuracy check (verify_chart.py)")
+    # 1. recomputations
+    va = V.value_area({100.0: 10, 100.25: 50, 100.5: 20, 100.75: 5, 101.0: 15}, 0.25)
+    # POC 100.25 (50); the two rows above (25) beat the one below (10): 75 of 100 >= 70% -> VAL 100.25, VAH 100.75
+    ok(va == {"poc": 100.25, "val": 100.25, "vah": 100.75}, f"value area: POC, then two rows at a time on the heavier side {va}")
+    bi, si, sbi, ssi = V.imbalances([[101.0, 0, 9, 9], [100.75, 2, 30, 28], [100.5, 5, 40, 35], [100.25, 10, 31, 21], [100.0, 1, 1, 0]], 0.25)
+    ok(bi == [100.25, 100.5, 100.75, 101.0] and sbi == [[100.25, 101.0]], f"imbalances: 3:1 diagonal and a stacked run {bi} {sbi}")
+    ok(101.0 in bi, "imbalances: against an empty price the engine needs 3 contracts (max(bid, 1))")
+
+    # 2. it catches wrong data
+    card = {"seq": 1, "time": "2026-03-09T09:35:00.000", "session": "2026-03-09",
+            "bar": {"open": 100.25, "high": 100.75, "low": 100.0, "close": 100.5, "volume": 100, "delta": 20},
+            "context": {}, "footprint_ladder": {"rows_high_to_low": [[100.75, 10, 20, 10], [100.5, 10, 20, 10], [100.25, 10, 10, 0], [100.0, 10, 10, 0]],
+                                                  "ticks_per_row": 1, "buy_imbalances": [], "sell_imbalances": [100.75], "stacked_buy_imbalances": [], "stacked_sell_imbalances": []}}
+    st, _ = states(V.check_candles, [card], 0.25)
+    ok(st[0] == "ok", "a consistent candle passes")
+    for what, mut in [("volume", lambda c: c["bar"].update(volume=120)), ("delta", lambda c: c["bar"].update(delta=-5)),
+                      ("high above the ladder", lambda c: c["bar"].update(high=101.0)),
+                      ("row delta", lambda c: c["footprint_ladder"]["rows_high_to_low"][0].__setitem__(3, 99))]:
+        bad = copy.deepcopy(card); mut(bad)
+        st, r = states(V.check_candles, [bad], 0.25)
+        ok(st[0] == "FAIL", f"catches a wrong {what}: {r[0][2][:90]}")
+    st, _ = states(V.check_heat, {"heat": [{"t": 1, "px": 100, "b": [[100.25, 5]], "a": [[100.0, 5]]}]})
+    ok(st == ["FAIL"], "catches a crossed book in the heatmap")
+    base = V.ex_ms("2026-03-09T09:35:00")
+    live = {"t": base + 120000, "candle_minutes": 5, "forming": {"time": "2026-03-09T09:35:00.000", "closes_in_s": 180, "low": 100, "high": 100.75},
+            "big_trades": [[base + 60000, 105.0, 80, "B"], [base + 61000, 100.5, 80, "A"]]}
+    st, _ = states(V.check_bubbles, live, [])
+    ok(st == ["FAIL"], "catches a big trade outside the candle it printed in")
+    st, _ = states(V.check_source, {"instrument": "NQ", "feed": {"source": "Interactive Brokers", "live": True},
+                                    "options_levels": {"source": "FlashAlpha SPX x 3.6", "session": "2026-03-09", "levels": [{"name": "Call wall", "price": 21000}]}},
+                   {"source": "Interactive Brokers", "live": True}, "NQ")
+    ok("FAIL" in st, "catches S&P options levels on an NQ bridge")
+    st, _ = states(V.check_source, {"instrument": "NQ", "feed": {"source": "Interactive Brokers", "live": True, "info": "fake feed (test data, not a market)"}}, None, "NQ")
+    ok(st[0] == "FAIL", "catches a test feed presented as live")
+
+    # gamma feed: the options index follows the traded future
+    import gamma_feed as G
+    G.futures_root = lambda bridge: "NQ"
+    ok(G.pick_symbol("auto", "") == "NDX", "gamma feed: NQ -> NDX options by default")
+    try:
+        G.pick_symbol("SPX", ""); ok(False, "gamma feed: refuses SPX levels for NQ")
+    except RuntimeError as e:
+        ok("wrong index" in str(e), f"gamma feed: refuses SPX levels for NQ ({e})")
+    G.futures_root = lambda bridge: "ES"
+    ok(G.pick_symbol("auto", "") == "SPX" and G.pick_symbol("SPY", "") == "SPY", "gamma feed: ES -> SPX (SPY allowed)")
+
+    # 3. practice bridge: the engine's numbers against the recomputation
+    subprocess.run(["dotnet", "build", str(ROOT / "tools" / "BridgeDemo"), "-v", "q", "--nologo"], check=True, capture_output=True)
+    demo = subprocess.Popen(["dotnet", str(ROOT / "tools/BridgeDemo/bin/Debug/net8.0/fabio-bridge-demo.dll"), "--port", "18811", "--speed", "600",
+                             "--review-timeout", "1", "--hold"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT))
+    try:
+        ok(wait(18811), "practice bridge up")
+        time.sleep(25)
+        r = subprocess.run([sys.executable, str(HERE.parent / "verify_chart.py"), "--bridge", "http://localhost:18811", "--no-report"], capture_output=True, text=True)
+        lines = {}
+        for l in r.stdout.splitlines():
+            p = l.split()
+            if l.startswith("  ") and len(p) > 2:
+                lines[p[1] + (" " + p[2] if p[1] in ("value", "VWAP") else "")] = p[0]
+        print("\n".join("     " + l for l in r.stdout.splitlines()[1:]))
+        for k in ("candles", "imbalances", "VWAP (closed)", "value (closed)", "CVD", "IB", "absorption"):
+            ok(lines.get(k) == "ok", f"practice: {k} recomputed and equal")
+        ok(lines.get("data") == "FAIL", "practice: not reported as live market data")
+    finally:
+        demo.terminate()
+
+    # 4. fabio-live on the fake feed
+    dll = ROOT / "out" / "live" / "fabio-live.dll"
+    subprocess.run(["dotnet", "build", str(ROOT / "tools/LiveFeed/LiveFeed.csproj"), "-c", "Release", "-o", str(dll.parent), "--nologo", "-v", "q"],
+                   check=True, capture_output=True)
+    cache = tempfile.mkdtemp(prefix="verify-chart-")
+    live = subprocess.Popen(["dotnet", str(dll), "--port", "18812", "--minutes", "1", "--rth", "00:00-23:59", "--tz", "UTC", "--instrument", "ES",
+                             "--cache-dir", cache, "--", sys.executable, str(HERE / "fake_databento_feed.py")],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT))
+    try:
+        ok(wait(18812), "fabio-live up")
+        lines = {}
+        for _ in range(20):
+            time.sleep(2)
+            r = subprocess.run([sys.executable, str(HERE.parent / "verify_chart.py"), "--bridge", "http://localhost:18812", "--no-report"], capture_output=True, text=True)
+            lines = {}
+            for l in r.stdout.splitlines():
+                p = l.split()
+                if l.startswith("  ") and len(p) > 2:
+                    lines[p[1] + (" " + p[2] if p[1] in ("value", "VWAP") else "")] = p[0]
+            if lines.get("heatmap") == "ok" and lines.get("bubbles") == "ok" and lines.get("forming") == "ok":
+                break
+        print("\n".join("     " + l for l in r.stdout.splitlines()[1:]))
+        for k in ("candles", "forming", "profile", "value area", "VWAP ±σ", "heatmap", "bubbles"):
+            ok(lines.get(k) == "ok", f"live: {k} recomputed and equal")
+        ok(lines.get("data") == "FAIL", "live: the fake feed is flagged as test data, not a market")
+        ok(not any(v == "FAIL" for k, v in lines.items() if k != "data"), "live: nothing else fails")
+    finally:
+        live.terminate()
+    print("PASS" if not fails else f"{fails} FAILED")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

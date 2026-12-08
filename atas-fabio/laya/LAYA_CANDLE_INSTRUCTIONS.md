@@ -120,6 +120,22 @@ losing side was trapped at the high or the low, and how delta is distributed aga
 `sell_imbalances` (diagonal, `imbalance_ratio`:1, an Assumed convention) and `stacked_*` runs are a summary, not a
 rule: weigh them with the skill. Earlier candles in `recent` carry only the footprint summary.
 
+## Big trades with their price (`big_trades`, live only)
+Live cards list the candle's big prints (at least `BigTradeMin` contracts, the same prints as the chart's bubbles):
+`[price, size, side]`, biggest first, `B` = bought at the offer, `A` = sold at the bid (IB infers the side from the
+quote; Databento has the exchange's flag). Where they printed matters more than how many: big sells AT a long zone that
+held are effort absorbed; big buys in the body of a candle that closes up are the winning side. `bar.big_buys` /
+`big_sells` stay the counts.
+
+## Absorption (`absorption`, every new candle)
+`absorption` lists the trade zones where this candle passed the engine's absorption test (the same test its set-up
+checklists use): the price touched the zone, the side being faded put in heavy effort (delta at least
+`AbsorbDeltaMult` times the recent average against the zone) and got no result (the body did not progress their way).
+`absorbed` names who was absorbed (`sellers` at a long zone, `buyers` at a short zone); `delta_vs_avg` is the effort.
+It is the first half of Fabio's battle of orders, not a trade: the other side still has to win in the next candles.
+When it is empty, say so only if price is at a zone (no effort there, or effort with a result). Check it against the
+footprint ladder: absorption you see in the ladder that the engine did not mark (or the reverse) is worth one line.
+
 ## Options (gamma) levels (`state.options_levels`, when the trader entered them)
 The trader may enter the day's options levels from ATAS's options tools (call wall, put wall, zero gamma, others),
 with each level's distance from the last price. They are NOT part of Fabio's method: never approve or reject a set-up

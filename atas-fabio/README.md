@@ -11,17 +11,26 @@
 > and off from its button (all on by default, remembered):
 > - **Heatmap**: resting bids (blue) and offers (gold) behind the candles, one column per second; brighter means more size.
 > - **Bubbles**: big trades (green bought at the offer, red sold at the bid), sized by the trade.
-> - **Footprint**: bid × ask at every price inside each candle when zoomed in, with Fabio's 3:1 diagonal imbalances in bold and the POC boxed.
-> - **Value areas**: prior session VAH / POC / VAL (shaded), today's developing value (dVAH / dPOC / dVAL), the 3-month value.
+> - **Footprint**: bid × ask at every price inside each candle when zoomed in, with Fabio's 3:1 diagonal imbalances in bold
+>   (the engine's exact rule) and the POC boxed; stacked imbalances (3+ in a row) as a bar beside the candle.
+> - **Absorption**: an "A" ring where the engine found absorption at a trade zone (heavy effort, no result), the same test its
+>   set-up checklists use. Laya gets it on every candle card (`absorption`).
+> - **Volume profile**: today's profile against the right edge, live from the engine (tick by tick), with its value area and POC.
+> - **Value areas**: prior session VAH / POC / VAL (shaded), today's developing value (dVAH / dPOC / dVAL), today's HVN / LVN, the 3-month value.
 > - **VWAP ±σ**: session VWAP with its 1 and 2 standard-deviation bands.
 > - **IB · ON · London**: initial balance high / low, overnight and London high / low.
 > - **Delta levels**: today's delta (sniper) levels and the last swing's delta level.
-> - **Gamma**: call wall, put wall, zero gamma (context only, not part of Fabio's method).
-> - **EMA 9 / 21**: context only. Fabio uses VWAP, not EMAs, and no engine or Laya rule reads them.
-> - **Volume · Δ**: each candle's volume (grey) and delta (colour). **Signals**: Laya's alerts ▲▼ and the engine's set-ups ◆.
+> - **Gamma**: call wall, put wall, zero gamma from FlashAlpha, on the index of the traded future (NDX for NQ, SPX for ES); another day's levels are not drawn. Context only, not part of Fabio's method.
+> - **EMA 9 / 21**: on the cash-session candles, drawn once warmed up (27 / 63 candles). Context only: Fabio uses VWAP, not EMAs, and no engine or Laya rule reads them.
+> - **Volume · Δ**: each candle's volume (grey) and delta (colour); **CVD**: the session's cumulative delta. **Signals**: Laya's alerts ▲▼ and the engine's set-ups ◆.
 >
 > The heatmap, bubbles and the forming candle need the live feed (IB or Databento). In practice and example mode, the chart shows the closed candles with their footprints and every level.
-> Test: `node app/tests/chart_live_test.cjs`.
+> Every level of the forming candle (VWAP, bands, developing value, CVD, delta levels) comes from the engine 4 times a second.
+>
+> **Accuracy check**: `python3 laya/verify_chart.py` (or **Chart accuracy** on the QA page) recomputes every tool from the raw
+> data, separately from the engine's code, and compares: candles = their footprint, imbalances, VWAP and σ, developing
+> POC / VAH / VAL, CVD, IB, the live profile, the forming candle, absorption, every heatmap column and bubble, and that the
+> data is live CME data (not practice, example or test data). Tests: `node app/tests/chart_live_test.cjs`, `python3 laya/tests/test_verify_chart.py`.
 > **Mac in one paste:** `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/charlsmoralesVA/retreat-calculator/main/atas-fabio/bootstrap-mac.sh)"`
 > **Which of Fabio's tools ATAS provides, and what Laya watches: [`FABIO_TOOLS.md`](FABIO_TOOLS.md).**
 > **Backtest on years of data before trading: [`BACKTEST_GUIDE.md`](BACKTEST_GUIDE.md).**

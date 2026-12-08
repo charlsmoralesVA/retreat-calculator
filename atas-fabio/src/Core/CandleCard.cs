@@ -51,6 +51,10 @@ namespace FabioOrderflow.Core
 
         /// <summary>Order book around price at the candle's close (live only; null when ATAS sends no market depth).</summary>
         public LiquiditySnapshot Liquidity;
+        /// <summary>Absorption on this candle (BattleOfOrders.IsAbsorption at each trade zone): Side = the side the zone trades.</summary>
+        public List<AbsorptionMark> Absorption = new List<AbsorptionMark>();
+        /// <summary>Live only: every big trade of this candle (price, size, aggressor "B" bought at the offer / "A" sold at the bid).</summary>
+        public List<object[]> BigTrades;
 
         public Dictionary<string, object> ToJson(bool withChecklist = true)
         {
@@ -102,6 +106,14 @@ namespace FabioOrderflow.Core
                     { "traded", false }, { "note", "switched off in the engine until backtested; your read decides" }
                 }).ToList();
             if (Liquidity != null) d["liquidity"] = Liquidity.ToJson();
+            if (BigTrades != null)
+                d["big_trades"] = BigTrades.OrderByDescending(x => (decimal)x[1]).Take(30)
+                    .Select(x => (object)new List<object> { x[0], x[1], x[2] }).ToList();
+            d["absorption"] = Absorption.Select(x => (object)new Dictionary<string, object>
+            {
+                { "trade_side", x.Side.ToString() }, { "absorbed", x.Side == Side.Long ? "sellers" : "buyers" },
+                { "zone", x.Zone }, { "price", x.Price }, { "delta_vs_avg", R(x.DeltaVsAvg) }
+            }).ToList();
             if (Ladder != null && Ladder.Length > 0) d["footprint_ladder"] = LadderJson();
             return d;
         }
@@ -178,5 +190,13 @@ namespace FabioOrderflow.Core
             c.BidShareAtLow = bidAll > 0 ? bidLow / bidAll : 0;
             c.AskShareAtHigh = askAll > 0 ? askHigh / askAll : 0;
         }
+    }
+
+    /// <summary>One absorption read on a candle: the zone, and the side a trade there would take (Long = sellers absorbed).</summary>
+    public sealed class AbsorptionMark
+    {
+        public Side Side;
+        public decimal Price, DeltaVsAvg;
+        public string Zone = "";
     }
 }

@@ -218,6 +218,8 @@ button:disabled { opacity: .5; cursor: default }
         <button type="button" data-ly="heat" title="Resting bids and offers behind the candles (live feed)">Heatmap</button>
         <button type="button" data-ly="bubbles" title="Big trades: size of the bubble = size of the trade; green bought at the offer, red sold at the bid">Bubbles</button>
         <button type="button" data-ly="fp" title="Bid x ask at every price inside each candle; zoom in to read it">Footprint</button>
+        <button type="button" data-ly="abs" title="Absorption marked by the engine: heavy effort at a trade zone with no result (the first half of Fabio's battle of orders)">Absorption</button>
+        <button type="button" data-ly="profile" title="Today's volume profile from every candle's footprint, with the engine's developing value area and POC">Volume profile</button>
         <button type="button" data-ly="value" title="Prior session VAH / POC / VAL, today's developing value, 3-month value">Value areas</button>
         <button type="button" data-ly="vwap" title="Session VWAP with its 1 and 2 standard deviation bands">VWAP ±σ</button>
         <button type="button" data-ly="ib" title="Initial balance, overnight and London high / low">IB · ON · London</button>
@@ -225,6 +227,7 @@ button:disabled { opacity: .5; cursor: default }
         <button type="button" data-ly="gamma" title="Options levels: call wall, put wall, zero gamma (context, not part of Fabio's method)">Gamma</button>
         <button type="button" data-ly="ema" title="EMA 9 and 21 on closes (context only: Fabio uses VWAP, not EMAs)">EMA 9 / 21</button>
         <button type="button" data-ly="vol" title="Volume and delta of every candle">Volume · Δ</button>
+        <button type="button" data-ly="cvd" title="Session cumulative delta (the engine's), in the volume pane">CVD</button>
         <button type="button" data-ly="sig" title="Laya's alerts and the engine's set-ups">Signals</button>
         <span class="sep"></span>
         <button type="button" class="zb" id="chZoomOut" aria-label="Zoom out">−</button><button type="button" class="zb" id="chZoomIn" aria-label="Zoom in">+</button><button type="button" class="zb" id="chLatest">Latest</button>
@@ -923,10 +926,10 @@ button:disabled { opacity: .5; cursor: default }
     var t = el("table"), hd = el("tr");
     ["Bid (sells)", "Price", "Ask (buys)", "Δ"].forEach(function (h) { hd.appendChild(el("td", "px", h)); });
     t.appendChild(hd);
+    var imb = imbalances(rows, tick);
     rows.forEach(function (r) {
-      var p = Number(r[0]), below = (p - tick).toFixed(2), above = (p + tick).toFixed(2);
-      var buyImb = r[2] > 0 && r[2] >= 3 * (bid[below] || 0) && bid[below] != null;
-      var sellImb = r[1] > 0 && r[1] >= 3 * (ask[above] || 0) && ask[above] != null;
+      var p = Number(r[0]);
+      var buyImb = imb.bi.indexOf(r[0]) >= 0, sellImb = imb.si.indexOf(r[0]) >= 0;
       var tr = el("tr", p === Number(poc) ? "poc" : null), dl = r[2] - r[1];
       tr.appendChild(el("td", sellImb ? "imb-s" : null, fmt(r[1], 0)));
       tr.appendChild(el("td", "px", fmt(p)));
@@ -1005,10 +1008,33 @@ button:disabled { opacity: .5; cursor: default }
   // Index-based x axis like TradingView: one slot per candle, the forming candle (GET /live, 4x a second) at the right.
   // Heatmap columns (1 s) and big trades are placed inside their candle by time. Prices autoscale to the visible candles.
   var CH = { bars: {}, list: [], loaded: false, slot: 10, shift: 0, yZoom: 1, hover: null, drag: null, queued: false, off: null, tick: 0.25,
-             ly: { heat: true, bubbles: true, fp: true, value: true, vwap: true, ib: true, delta: true, gamma: true, ema: true, vol: true, sig: true } };
+             ly: { heat: true, bubbles: true, fp: true, abs: true, profile: true, value: true, vwap: true, ib: true, delta: true, gamma: true, ema: true, vol: true, cvd: true, sig: true } };
   try { var savedLy = JSON.parse(localStorage.getItem("laya-chart-layers") || "null");
         if (savedLy) Object.keys(savedLy).forEach(function (k) { if (k in CH.ly) CH.ly[k] = !!savedLy[k]; }); } catch (e) {}
   var FP_SLOT = 56;   // px per candle from which the footprint replaces the candle body
+
+  /** Diagonal imbalances exactly as the engine computes them (CandleCard.LadderJson): rows [price, bid, ask, ...]. */
+  function imbalances(rows, tick, ratio) {
+    ratio = ratio || 3;
+    var bid = {}, ask = {}, bi = [], si = [];
+    rows.forEach(function (r) { bid[Number(r[0]).toFixed(2)] = r[1]; ask[Number(r[0]).toFixed(2)] = r[2]; });
+    rows.forEach(function (r) {
+      var below = bid[(r[0] - tick).toFixed(2)], above = ask[(r[0] + tick).toFixed(2)];
+      if (below != null && r[2] > 0 && r[2] >= ratio * Math.max(below, 1)) bi.push(r[0]);
+      if (r[1] > 0 && r[1] >= ratio * Math.max(above || 0, 1)) si.push(r[0]);
+    });
+    var stacked = function (ps) {
+      ps = ps.slice().sort(function (a, b) { return a - b; }); var out = [], st = 0;
+      for (var i = 1; i <= ps.length; i++) {
+        if (i < ps.length && Math.abs(ps[i] - ps[i - 1] - tick) < tick / 10) continue;
+        if (i - st >= 3) out.push([ps[st], ps[i - 1]]); st = i;
+      }
+      return out;
+    };
+    return { bi: bi, si: si, sbi: stacked(bi), ssi: stacked(si) };
+  }
+  /** The engine's market map: from /live (every 250 ms, includes the forming candle) when live, else from /state. */
+  function liveMap() { return (S.liveOn && S.live && S.live.market_map) || (S.state && S.state.market_map) || {}; }
 
   function chartReset() { CH.bars = {}; CH.list = []; CH.loaded = false; CH.shift = 0; }
   function chartMerge(list, lastSeq) {
@@ -1034,21 +1060,16 @@ button:disabled { opacity: .5; cursor: default }
       var b = c.bar, L = c.footprint_ladder;
       return { seq: c.seq, time: c.time, session: c.session, o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume, d: b.delta, card: c,
                rows: L && L.rows_high_to_low, tpr: (L && L.ticks_per_row) || 1, bi: (L && L.buy_imbalances) || [], si: (L && L.sell_imbalances) || [],
-               vwap: c.context && c.context.vwap, sd: c.context && c.context.vwap_sd };
+               sbi: (L && L.stacked_buy_imbalances) || [], ssi: (L && L.stacked_sell_imbalances) || [], abs: c.absorption || [],
+               cvd: c.context && c.context.session_cumulative_delta, vwap: c.context && c.context.vwap, sd: c.context && c.context.vwap_sd };
     });
     var f = S.live && S.live.forming, last = out[out.length - 1];
     if (f && (!last || String(f.time) > String(last.time))) {
-      var mm = (S.state && S.state.market_map) || {}, vw = mm.vwap || {};
-      var rows = (f.rows || []).map(function (r) { return [r[0], r[1], r[2], r[2] - r[1]]; }), bid = {}, ask = {}, bi = [], si = [], tk = (S.live.tick || CH.tick);
-      rows.forEach(function (r) { bid[r[0].toFixed(2)] = r[1]; ask[r[0].toFixed(2)] = r[2]; });
-      rows.forEach(function (r) {                                                      // diagonal imbalances 3:1, as in the engine
-        var b2 = bid[(r[0] - tk).toFixed(2)], a2 = ask[(r[0] + tk).toFixed(2)];
-        if (b2 != null && r[2] > 0 && r[2] >= 3 * b2) bi.push(r[0]);
-        if (a2 != null && r[1] > 0 && r[1] >= 3 * a2) si.push(r[0]);
-      });
+      var mm = liveMap(), vw = mm.vwap || {};
+      var rows = (f.rows || []).map(function (r) { return [r[0], r[1], r[2], r[2] - r[1]]; }), im = imbalances(rows, S.live.tick || CH.tick);
       out.push({ seq: "live", time: f.time, session: last && last.session, o: f.open, h: f.high, l: f.low, c: f.close, v: f.volume, d: f.delta,
-                 rows: rows, tpr: 1, bi: bi, si: si, forming: true, closesIn: f.closes_in_s,
-                 vwap: vw.vwap || (last && last.vwap), sd: vw.sd || (last && last.sd) });
+                 rows: rows, tpr: 1, bi: im.bi, si: im.si, sbi: im.sbi, ssi: im.ssi, abs: [], forming: true, closesIn: f.closes_in_s,
+                 cvd: mm.session_cumulative_delta, vwap: vw.vwap, sd: vw.sd });
     }
     return out;
   }
@@ -1066,12 +1087,13 @@ button:disabled { opacity: .5; cursor: default }
   function renderChart() { chartQueue(); }
 
   function chartLevels() {
-    var st = S.state || {}, mm = st.market_map || {}, pr = st.prior_session || {}, lv = [];
+    var st = S.state || {}, mm = liveMap(), pr = st.prior_session || {}, lv = [];
     var add = function (grp, p, col, label, dash, w) { if (CH.ly[grp] && p != null && !isNaN(p) && p > 0) lv.push({ p: +p, col: col, label: label, dash: dash || [], w: w || 1 }); };
     add("value", pr.vah, "--sell", "VAH", [], 1.4); add("value", pr.poc, "--accent", "POC", [], 1.4); add("value", pr.val, "--buy", "VAL", [], 1.4);
     var dv = mm.developing_value || {};
     add("value", dv.vah, "--sell", "dVAH", [2, 3]); add("value", dv.poc, "--accent", "dPOC", [2, 3]); add("value", dv.val, "--buy", "dVAL", [2, 3]);
     var c3 = st.composition_3_month || {};
+    (mm.volume_nodes_today || []).forEach(function (nd) { add("value", nd.price, "--muted", nd.kind || "node", [1, 4]); });
     add("value", c3.vah, "--muted", "3M VAH", [8, 3, 2, 3]); add("value", c3.poc, "--muted", "3M POC", [8, 3, 2, 3]); add("value", c3.val, "--muted", "3M VAL", [8, 3, 2, 3]);
     var ib = mm.initial_balance || {};
     add("ib", ib.high, "--ink", "IBH", [6, 3]); add("ib", ib.low, "--ink", "IBL", [6, 3]);
@@ -1080,7 +1102,9 @@ button:disabled { opacity: .5; cursor: default }
     add("ib", ld.high, "--warn", "LDN H", [1, 3]); add("ib", ld.low, "--warn", "LDN L", [1, 3]);
     (mm.delta_levels_today || []).forEach(function (d) { add("delta", d.price, d.trade_side === "Short" ? "--sell" : "--buy", "Δ " + (d.trade_side === "Short" ? "sell" : "buy"), [3, 2], 1.6); });
     var sw = mm.swing_delta_level; if (sw) add("delta", sw.price, sw.trade_side === "Short" ? "--sell" : "--buy", "swing Δ", [3, 2], 1.6);
-    var ol = st.options_levels; if (ol && ol.levels) ol.levels.forEach(function (l) { add("gamma", l.price, "--gamma", String(l.name || "gamma").replace("Zero gamma", "0 gamma").slice(0, 10), [1, 2], 1.4); });
+    var ol = st.options_levels, lastSess = CH.list.length ? CH.list[CH.list.length - 1].session : null;
+    if (ol && ol.session && lastSess && ol.session !== lastSess) ol = null;              // another day's levels: stale, not drawn
+    if (ol && ol.levels) ol.levels.forEach(function (l) { add("gamma", l.price, "--gamma", String(l.name || "gamma").replace("Zero gamma", "0 gamma").slice(0, 10), [1, 2], 1.4); });
     return lv;
   }
 
@@ -1187,7 +1211,7 @@ button:disabled { opacity: .5; cursor: default }
     var e9 = null, e21 = null;
     if (CH.ly.ema) {
       var closes = bars.map(function (b) { return b.c; }); e9 = ema(closes, 9); e21 = ema(closes, 21);
-      line(function (j) { return j >= 8 ? e9[j] : null; }, C["--ema1"], 1.5); line(function (j) { return j >= 20 ? e21[j] : null; }, C["--ema2"], 1.5);
+      line(function (j) { return j >= 27 ? e9[j] : null; }, C["--ema1"], 1.5); line(function (j) { return j >= 63 ? e21[j] : null; }, C["--ema2"], 1.5);
     }
 
     // 4. candles, or the footprint when zoomed in
@@ -1202,9 +1226,11 @@ button:disabled { opacity: .5; cursor: default }
         var fs = Math.min(11, Math.floor(rowPx) - 1), showTxt = fs >= 7 && slot >= 64;
         if (showTxt) g.font = fs + "px " + mono;
         B.rows.forEach(function (r) {
-          var yc = y(r[0] + (B.tpr - 1) * CH.tick / 2), top = yc - rowPx / 2, hgt = Math.max(1, rowPx - (rowPx > 4 ? 1 : 0));
+          var yc = y(r[0] - (B.tpr - 1) * CH.tick / 2), top = yc - rowPx / 2, hgt = Math.max(1, rowPx - (rowPx > 4 ? 1 : 0));
           if (yc < TOP - rowPx || yc > plotB + rowPx) return;
-          var bImb = B.bi.indexOf(r[0]) >= 0, sImb = B.si.indexOf(r[0]) >= 0;
+          var rLo = r[0] - (B.tpr - 1) * CH.tick - CH.tick / 10, rHi = r[0] + CH.tick / 10;
+          var inRow = function (px) { return px >= rLo && px <= rHi; };
+          var bImb = B.bi.some(inRow), sImb = B.si.some(inRow);
           g.fillStyle = C["--panel"]; g.globalAlpha = 0.45; g.fillRect(left, top, right - left, hgt);
           g.fillStyle = C["--sell"]; g.globalAlpha = 0.12 + 0.6 * r[1] / vmax; g.fillRect(left, top, midX - left - 0.5, hgt);
           g.fillStyle = C["--buy"]; g.globalAlpha = 0.12 + 0.6 * r[2] / vmax; g.fillRect(midX + 0.5, top, right - midX - 0.5, hgt);
@@ -1227,6 +1253,57 @@ button:disabled { opacity: .5; cursor: default }
       }
     }
     g.textBaseline = "alphabetic";
+
+    // 4b. stacked imbalances (3+ in a row, the engine's runs): a bar at the candle's side over the run
+    if (CH.ly.fp) for (i = i0; i <= i1; i++) {
+      var Bs = bars[i], sx = xc(i) + Math.max(2, slot * 0.38);
+      [[Bs.sbi, "--buy"], [Bs.ssi, "--sell"]].forEach(function (k) {
+        (k[0] || []).forEach(function (run) {
+          g.fillStyle = C[k[1]]; g.fillRect(sx, y(run[1] + CH.tick / 2), Math.max(2, Math.min(4, slot * 0.12)), Math.max(2, y(run[0] - CH.tick / 2) - y(run[1] + CH.tick / 2)));
+        });
+      });
+    }
+    // 4c. absorption (engine): a ring at the zone on the absorbing candle, labelled A
+    var absN = 0;
+    if (CH.ly.abs) {
+      g.font = "700 10px " + mono; g.textAlign = "center"; g.textBaseline = "middle";
+      for (i = i0; i <= i1; i++) (bars[i].abs || []).forEach(function (a) {
+        var ax = xc(i), ay = y(a.price), col2 = a.trade_side === "Long" ? C["--buy"] : C["--sell"], rr = Math.max(7, Math.min(12, slot * 0.45));
+        absN++;
+        g.strokeStyle = col2; g.lineWidth = 2; g.beginPath(); g.arc(ax, ay, rr, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
+        g.fillStyle = C["--panel"]; g.globalAlpha = 0.85; g.beginPath(); g.arc(ax, ay, rr - 2, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+        g.fillStyle = col2; g.fillText("A", ax, ay + 0.5);
+      });
+      g.textAlign = "left"; g.textBaseline = "alphabetic";
+    }
+    cv.dataset.absorption = String(absN);
+    // 4d. today's volume profile (sum of the session's footprints) against the right edge, with the engine's value area
+    cv.dataset.profile = "0";
+    if (CH.ly.profile) {
+      var sess = bars[n - 1].session, prof = {}, bucket = CH.tick;
+      bars.forEach(function (b) { if (b.session === sess && b.rows && b.tpr > 1) bucket = Math.max(bucket, b.tpr * CH.tick); });
+      var key = function (px) { return Math.floor(px / bucket + 1e-6) * bucket; };
+      bars.forEach(function (b) {
+        if (b.session !== sess || !b.rows) return;
+        b.rows.forEach(function (r) { var k = key(r[0] - (b.tpr - 1) * CH.tick).toFixed(2); prof[k] = (prof[k] || 0) + r[1] + r[2]; });
+      });
+      var engProf = S.liveOn && S.live && S.live.profile;                           // live: the engine's own profile, tick by tick
+      if (engProf && engProf.length) { prof = {}; bucket = CH.tick; engProf.forEach(function (r) { prof[Number(r[0]).toFixed(2)] = r[1]; }); }
+      var pk = Object.keys(prof), pmax = 0; pk.forEach(function (k) { pmax = Math.max(pmax, prof[k]); });
+      if (pk.length && pmax > 0) {
+        var dv2 = liveMap().developing_value || {}, PW = Math.min(110, plotW * 0.16), bh2 = Math.max(1, bucket / CH.tick * pxTick - 1);
+        cv.dataset.profile = String(pk.length);
+        pk.forEach(function (k) {
+          var px = +k, w = PW * prof[k] / pmax, top2 = y(px + bucket - CH.tick / 2);
+          if (top2 > plotB || top2 + bh2 < TOP) return;
+          var inVa = dv2.vah != null && px <= dv2.vah && px + bucket - CH.tick >= dv2.val;
+          var isPoc = dv2.poc != null && dv2.poc >= px && dv2.poc < px + bucket;
+          g.fillStyle = isPoc ? C["--accent"] : inVa ? C["--watch"] : C["--muted"]; g.globalAlpha = isPoc ? 0.8 : inVa ? 0.4 : 0.25;
+          g.fillRect(plotW - w, top2, w, bh2);
+        });
+        g.globalAlpha = 1;
+      }
+    }
 
     // 5. big-trade bubbles
     if (CH.ly.bubbles && S.bigs && S.bigs.length && off != null) {
@@ -1272,7 +1349,24 @@ button:disabled { opacity: .5; cursor: default }
         g.globalAlpha = 1;
         if (slot >= 44 && Bv.d != null) { g.font = "10px " + mono; g.textAlign = "center"; g.fillStyle = Bv.d >= 0 ? C["--buy"] : C["--sell"]; g.fillText((Bv.d > 0 ? "+" : "") + Math.round(Bv.d), xc(i), vt + 9); g.textAlign = "left"; }
       }
+      if (CH.ly.cvd) {
+        var cmin = Infinity, cmax = -Infinity;
+        for (i = i0; i <= i1; i++) if (bars[i].cvd != null) { cmin = Math.min(cmin, bars[i].cvd); cmax = Math.max(cmax, bars[i].cvd); }
+        if (isFinite(cmin)) {
+          if (cmax - cmin < 1) { cmax += 1; cmin -= 1; }
+          var cy = function (v) { return vb - 3 - (vb - vt - 8) * (v - cmin) / (cmax - cmin); };
+          if (cmin < 0 && cmax > 0) { g.strokeStyle = C["--line"]; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(0, cy(0)); g.lineTo(plotW, cy(0)); g.stroke(); g.setLineDash([]); }
+          g.strokeStyle = C["--accent"]; g.lineWidth = 1.6; g.beginPath(); var on2 = false;
+          for (i = i0; i <= i1; i++) {
+            var cvv = bars[i].cvd, brk = i > 0 && bars[i].session !== bars[i - 1].session;
+            if (cvv == null) { on2 = false; continue; }
+            if (!on2 || brk) { g.moveTo(xc(i), cy(cvv)); on2 = true; } else g.lineTo(xc(i), cy(cvv));
+          }
+          g.stroke(); g.lineWidth = 1;
+        }
+      }
       g.font = "10px " + mono; g.fillStyle = C["--muted"]; g.fillText("Volume", W - AX + 6, vt + 9); g.fillText("Δ (colour)", W - AX + 6, vt + 22);
+      if (CH.ly.cvd) { g.fillStyle = C["--accent"]; g.fillText("CVD (line)", W - AX + 6, vt + 35); }
     }
 
     // 8. price scale, level tags, last price
@@ -1328,8 +1422,10 @@ button:disabled { opacity: .5; cursor: default }
     var R = bars[hi2], parts = [[hhmm(R.time) + (R.forming ? " now" : ""), C["--muted"]], ["O " + fmt(R.o), C["--ink"]], ["H " + fmt(R.h), C["--ink"]], ["L " + fmt(R.l), C["--ink"]], ["C " + fmt(R.c), R.c >= R.o ? C["--buy"] : C["--sell"]],
                  ["Δ " + (R.d > 0 ? "+" : "") + fmt(R.d, 0), (R.d || 0) >= 0 ? C["--buy"] : C["--sell"]], ["Vol " + fmt(R.v, 0), C["--ink"]]];
     if (R.vwap && CH.ly.vwap) parts.push(["VWAP " + fmt(R.vwap), C["--watch"]]);
-    if (e9 && hi2 >= 8) parts.push(["EMA9 " + fmt(e9[hi2]), C["--ema1"]]);
-    if (e21 && hi2 >= 20) parts.push(["EMA21 " + fmt(e21[hi2]), C["--ema2"]]);
+    if (e9 && hi2 >= 27) parts.push(["EMA9 " + fmt(e9[hi2]), C["--ema1"]]);
+    if (e21 && hi2 >= 63) parts.push(["EMA21 " + fmt(e21[hi2]), C["--ema2"]]);
+    if (CH.ly.cvd && R.cvd != null) parts.push(["CVD " + (R.cvd > 0 ? "+" : "") + fmt(R.cvd, 0), R.cvd >= 0 ? C["--buy"] : C["--sell"]]);
+    if (R.abs && R.abs.length) parts.push(["absorption: " + R.abs.map(function (a) { return a.absorbed + " at " + a.zone; }).join(", "), C["--accent"]]);
     var rvw = R.card && R.card.laya_review; if (rvw && rvw.action) parts.push(["Laya: " + String(rvw.action).replace(/_/g, " "), C["--accent"]]);
     g.font = "11px " + mono; var hx2 = 8;
     g.fillStyle = C["--panel-2"]; g.globalAlpha = 0.85; g.fillRect(0, 0, plotW, TOP - 8); g.globalAlpha = 1;

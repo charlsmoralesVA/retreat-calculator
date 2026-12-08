@@ -35,7 +35,7 @@ cd ~/retreat-calculator/atas-fabio      # wherever the project is
 | Volume profile, POC, VAH and VAL, value-area shift, 3-month composition | `trades` | prior sessions come from history (see below) |
 | VWAP and its bands, initial balance, overnight high and low, delta (sniper) levels | `trades` | |
 | Heatmap and order book walls (pulled vs traded through) | `mbp-10` | the top **10 price levels** each side (2.5 points on ES), refreshed every 100 ms. This covers walls near price. ATAS's heatmap shows deeper levels. Full depth would need `mbo`, which is not built yet |
-| Gamma (call wall, put wall, gamma flip, max pain) | FlashAlpha (not Databento) | SPX levels converted to ES at the current ratio, every 30 min in the session. Context only: Fabio does not use gamma |
+| Gamma (call wall, put wall, gamma flip, max pain) | FlashAlpha (not Databento) | the index of the traded future (NDX for NQ / MNQ, SPX for ES / MES) converted to futures prices at the current ratio, every 30 min in the session. Context only: Fabio does not use gamma |
 | Placing orders | none | Databento is data only. Approvals stay alerts for you to execute; automatic orders would need a broker API (for example Rithmic) |
 
 ## How fast

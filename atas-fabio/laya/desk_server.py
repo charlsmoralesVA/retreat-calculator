@@ -252,6 +252,7 @@ poll()})();
 
 QA_TOOLS = {
     "doctor": ("Readiness check", lambda prod: ["/bin/bash", str(ROOT / "laya-doctor.sh"), "--quick"]),
+    "chart": ("Chart accuracy (every tool recomputed from the live data)", lambda prod: [sys.executable, str(ROOT / "laya" / "verify_chart.py"), "--product", prod]),
     "history": ("Signal history: every session", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", prod]),
     "history_last": ("Signal history: last session", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", prod, "--days", "1"]),
     "scorecard": ("Laya's scorecard", lambda prod: [sys.executable, str(ROOT / "laya" / "scorecard.py"), "--product", prod]),

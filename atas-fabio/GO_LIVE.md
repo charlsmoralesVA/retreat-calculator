@@ -31,6 +31,8 @@ Settings live in `laya.env` (your copy, never overwritten by updates): `LAYA_PRO
 3. In Terminal: `./setup-ib.sh` once more. It checks the live data and downloads the NQ history (about 12 minutes).
 4. `./laya-doctor.sh` should end with **READY**.
 5. Double-click **Laya**. The dashboard opens at http://localhost:8770 on live NQ.
+6. In the cash session: QA page > **Chart accuracy**. Every line must be `ok` (or `skip` with its reason, for checks
+   that need a full session loaded first: run it again after the first hour). A `FAIL` names the tool and the candle.
 
 If IB Gateway restarts or the connection drops, the feed reconnects by itself (and fills the gap from IB's trade
 history). If Laya's reader stops, the dashboard restarts it; if the whole service stops, pm2 restarts it.
@@ -54,7 +56,7 @@ history). If Laya's reader stops, the dashboard restarts it; if the whole servic
 
 ## The live QA round (first week)
 
-1. Run one full session, then press **Signal history: last session** on the QA page.
+1. Run one full session, then press **Chart accuracy** and **Signal history: last session** on the QA page.
 2. Check the order flow against exchange-flagged trades once (IB infers buyer / seller; see IB_GUIDE.md, "Before you trust it").
 3. On the chart, zoom into a few candles and compare the footprint (bid × ask per price), the bubbles and the heatmap
    with what IB's own window (or ATAS) shows for the same minutes.

@@ -29,7 +29,7 @@ const check = (ok, name) => { console.log((ok ? '  ok    ' : '  FAIL  ') + name)
     check((await page.locator('#tape li.row').count()) === 14, `example (${scheme}): 14 candles in the tape`);
     check((await page.textContent('#tape')).includes('Buyers won'), `example (${scheme}): Laya's reads shown`);
     check((await page.getAttribute('#chart', 'data-candles')) === '14', `example (${scheme}): chart draws every candle`);
-    check((await page.locator('.ctools button[data-ly]').count()) === 11 && (await page.locator('.ctools button[aria-pressed="true"]').count()) === 11, `example (${scheme}): chart tools all on (heatmap, bubbles, footprint, value, VWAP, IB, delta, gamma, EMA, volume, signals)`);
+    check((await page.locator('.ctools button[data-ly]').count()) === 14 && (await page.locator('.ctools button[aria-pressed="true"]').count()) === 14, `example (${scheme}): chart tools all on (heatmap, bubbles, footprint, absorption, profile, value, VWAP, IB, delta, gamma, EMA, volume, CVD, signals)`);
     const blank = await page.evaluate(() => { const c = document.getElementById('chart'), g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4 * 97) if (d[i]) n++; return n; });
     check(blank > 200, `example (${scheme}): chart canvas is drawn (${blank})`);
     await page.click('.ctools button[data-ly="fp"]'); await page.click('.ctools button[data-ly="fp"]');

@@ -43,7 +43,7 @@ namespace FabioOrderflow.Tests
             var p = new FabioParams();
             var bridge = new LayaBridge { History = new SignalHistory(dir, "NQ", p) };
             var day = new DateTime(2026, 12, 8);
-            var now = new DateTime(2026, 12, 8, 15, 0, 0, DateTimeKind.Utc);
+            var now = DateTime.UtcNow;   // the bridge expires tickets on the real clock when a candle is published
 
             // candle 10: long at VAL in play, absorbed, no winner yet; short at VAH and long at 106 in play too
             var a1 = Ev(Side.Long, ZoneKind.Val, 100, true, true, false);

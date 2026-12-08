@@ -122,9 +122,11 @@ def main() -> int:
                     lv = (st2.get("options_levels") or {}).get("levels") or []
                     names = {l.get("name") for l in lv}
                     cw = next((l["price"] for l in lv if l.get("name") == "Call wall"), 0)
-                    # the ES price used for the conversion is read while the feed runs: it can move between our two reads
-                    lo_es, hi_es = sorted([st["last_price"], st2.get("last_price") or st["last_price"]])
-                    gamma_ok = {"Call wall", "Put wall"} <= names and 6100 * lo_es / 6000 - 0.5 <= cw <= 6100 * hi_es / 6000 + 0.5
+                    # the futures price the feed converted with is in its source line ("futures 5998 / SPX 6000")
+                    import re
+                    m = re.search(r"futures ([\d.]+) / SPX ([\d.]+)", str((st2.get("options_levels") or {}).get("source") or ""))
+                    exp = round(6100 * float(m.group(1)) / float(m.group(2)) * 4) / 4 if m else None
+                    gamma_ok = {"Call wall", "Put wall"} <= names and exp is not None and abs(cw - exp) < 0.01
                     if not gamma_ok:
                         print(g.stdout, g.stderr, lv)
                 f = st.get("feed", {})

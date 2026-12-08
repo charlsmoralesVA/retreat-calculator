@@ -101,6 +101,7 @@ namespace FabioOrderflow.Tests
         public int SignalsBeforeNextBar;
         public int ConfirmGlobalIndex;
         public FabioEngine Engine;
+        public List<CandleCard> Cards = new List<CandleCard>();
     }
 
     internal static class Program
@@ -137,6 +138,7 @@ namespace FabioOrderflow.Tests
                 {
                     st = engine.Update(idx, plan.Bars[k], plan.Levels[k], true);
                     res.Signals.AddRange(st.NewSignals);   // delivered once, on the call that closes the previous bar
+                    res.Cards.AddRange(st.ClosedCandles);
                 }
                 if (k == plan.ConfirmOffset) { res.SignalsBeforeNextBar = res.Signals.Count; res.ConfirmGlobalIndex = idx; }
                 res.Final = st;
@@ -360,7 +362,16 @@ namespace FabioOrderflow.Tests
                 T.Expect(sig.Stop < r.Prior.Val, "stop sits beyond the zone");
                 T.Expect(sig.Target > sig.Entry && sig.Rr >= 1.0m, "target above entry with at least 1:1");
                 T.Near(2.0m, sig.Rr, 0.01m, "no closer control level worth taking: falls back to ~1:2");
+                // the candle card marks the absorption (what the chart and Laya see) on the same bar the checklist used
+                var marked = r.Cards.Where(c => c.Absorption.Any(a => a.Side == Side.Long && a.Price == sig.Zone.Price)).ToList();
+                T.Expect(marked.Count >= 1, "card: absorption at the VAL is marked on a candle (" + marked.Count + ")");
+                T.Expect(marked.Any(c => c.Seq < sig.ConfirmGlobalIndex && c.Seq >= sig.ConfirmGlobalIndex - P().MaxConfirmBars),
+                    "card: the marked candle is the absorption before the confirming candle");
+                var json = marked.Count > 0 ? Json.Write(marked[0].ToJson()) : "";
+                T.Expect(json.Contains("\"absorption\"") && json.Contains("\"absorbed\":\"sellers\""), "card JSON carries the absorption for Laya and the chart");
             }
+            var weak = Run(RisingCenters, (pr, day) => LongAtVal(pr, day, weakAbsorb: true), P());
+            T.Eq(0, weak.Cards.Count(c => c.Absorption.Any(a => a.Side == Side.Long)), "card: light selling at the VAL is not marked as absorption");
         }
 
         static void TestEngineFilters()

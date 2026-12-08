@@ -6,7 +6,7 @@ Context only: Fabio's method (SKILL.md) does not use options data; Laya treats t
 
   python3 laya/gamma_feed.py --check              one request, print the levels, post nothing
   python3 laya/gamma_feed.py                      poll every 30 min, 08:30-16:15 New York, Monday-Friday
-  options: --symbol SPX (or SPY, ES=F ...) --minutes 30 --max-per-day 20 --bridge http://localhost:8766 --once
+  options: --symbol auto (default: NDX for NQ / MNQ, SPX for ES / MES; or SPY, QQQ ...) --minutes 30 --max-per-day 20 --bridge http://localhost:8766 --once
 
 The key: FLASHALPHA_API_KEY, else the macOS Keychain item "laya-flashalpha" (setup-databento.sh stores it).
 Index levels (SPX, SPY) are converted to ES with the ratio ES / index at fetch time (ES = SPX + carry, SPY ~ SPX / 10).
@@ -115,17 +115,47 @@ def es_price(bridge: str):
         return None
 
 
+# options underlyings per futures family: levels are only ever converted within the same index
+FAMILY = {"NQ": ("NDX", "QQQ", "NQ"), "ES": ("SPX", "SPY", "ES")}
+
+
+def futures_root(bridge: str) -> str:
+    try:
+        ins = str(http_json(bridge.rstrip("/") + "/state", timeout=5).get("instrument") or "").upper()
+    except Exception:  # noqa: BLE001
+        return ""
+    ins = ins.split()[0] if ins else ""
+    for root in ("MNQ", "NQ", "MES", "ES"):
+        if ins.startswith(root):
+            return root[1:] if root.startswith("M") else root
+    return ""
+
+
+def pick_symbol(symbol: str, bridge: str) -> str:
+    """auto -> the index of the traded future; any symbol of another index family is refused (no SPX levels on NQ)."""
+    root = futures_root(bridge)
+    if symbol.lower() == "auto":
+        if not root:
+            raise RuntimeError("cannot tell the traded future yet (bridge not running?): pass --symbol NDX or SPX")
+        return FAMILY[root][0]
+    fam = next((r for r, syms in FAMILY.items() if any(symbol.upper().startswith(x) for x in syms)), "")
+    if root and fam and fam != root:
+        raise RuntimeError(f"{symbol} options are the wrong index for {root} futures: use {FAMILY[root][0]} (or leave --symbol auto)")
+    return symbol
+
+
 def to_es(levels: dict, spot, es, symbol: str):
-    if symbol.upper().startswith("ES"):
+    if symbol.upper().startswith(("ES", "NQ")):
         return {k: round(v * 4) / 4 for k, v in levels.items()}, "FlashAlpha " + symbol
     if not (spot and es):
         raise RuntimeError("cannot convert index levels to ES yet (no ES price from the bridge, or no index price from FlashAlpha)")
     ratio = es / spot
     return ({k: round(v * ratio * 4) / 4 for k, v in levels.items()},
-            f"FlashAlpha {symbol} x {ratio:.4f} (ES {es:g} / {symbol} {spot:g})")
+            f"FlashAlpha {symbol} x {ratio:.4f} (futures {es:g} / {symbol} {spot:g})")
 
 
 def once(a, key: str, post: bool) -> bool:
+    a.symbol = pick_symbol(a.symbol, a.bridge)
     levels, spot = fetch(a.symbol, key)
     es = es_price(a.bridge)
     try:
@@ -137,7 +167,8 @@ def once(a, key: str, post: bool) -> bool:
               + ", ".join(f"{n} {p:g}" for n, p in levels.items()))
         return True
     today = (dt.datetime.now(NY) if NY else dt.datetime.now()).strftime("%Y-%m-%d")
-    body = {"session": today, "source": source,
+    stamp = (dt.datetime.now(NY) if NY else dt.datetime.now()).strftime("%H:%M")
+    body = {"session": today, "source": f"{source}, fetched {stamp} New York",
             "levels": [{"name": n, "price": p} for n, p in sorted(conv.items(), key=lambda kv: -kv[1])]}
     print(time.strftime("%H:%M:%S"), source + ": " + ", ".join(f"{n} {p:g}" for n, p in conv.items()), flush=True)
     if post:
@@ -151,7 +182,7 @@ def in_window(now) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="FlashAlpha gamma levels -> Laya's bridge")
-    ap.add_argument("--symbol", default="SPX")
+    ap.add_argument("--symbol", default="auto")
     ap.add_argument("--minutes", type=int, default=30)
     ap.add_argument("--max-per-day", type=int, default=20)
     ap.add_argument("--bridge", default="http://localhost:8766")
