@@ -9,7 +9,7 @@
 :root {
   --bg: #eef0ec; --panel: #ffffff; --panel-2: #f6f7f4; --ink: #1a1f24; --muted: #5d6670; --line: #d8dcd5;
   --accent: #8f6312; --accent-soft: #f3e7cc; --buy: #1d7a4b; --buy-soft: #dff1e6; --sell: #b2372d; --sell-soft: #f7e0dd;
-  --watch: #2c5b9c; --watch-soft: #e1e9f6; --warn: #9a5b00;
+  --watch: #2c5b9c; --watch-soft: #e1e9f6; --warn: #9a5b00; --gamma: #7b4fb5; --ema1: #c2410c; --ema2: #0e7490;
   --f-display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
   --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -18,11 +18,11 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #0e1215; --panel: #151a1f; --panel-2: #1b2127; --ink: #e5e8e2; --muted: #8b949c; --line: #273038;
   --accent: #d4a84c; --accent-soft: #3a2f17; --buy: #44b67c; --buy-soft: #15301f; --sell: #e2685c; --sell-soft: #3a1b18;
-  --watch: #78a2dc; --watch-soft: #19263a; --warn: #e0a640; color-scheme: dark } }
+  --watch: #78a2dc; --watch-soft: #19263a; --warn: #e0a640; --gamma: #b48cf0; --ema1: #f59e4b; --ema2: #4cc3d9; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #0e1215; --panel: #151a1f; --panel-2: #1b2127; --ink: #e5e8e2; --muted: #8b949c; --line: #273038;
   --accent: #d4a84c; --accent-soft: #3a2f17; --buy: #44b67c; --buy-soft: #15301f; --sell: #e2685c; --sell-soft: #3a1b18;
-  --watch: #78a2dc; --watch-soft: #19263a; --warn: #e0a640; color-scheme: dark }
+  --watch: #78a2dc; --watch-soft: #19263a; --warn: #e0a640; --gamma: #b48cf0; --ema1: #f59e4b; --ema2: #4cc3d9; color-scheme: dark }
 
 * { box-sizing: border-box }
 body { background: var(--bg); color: var(--ink); font: 14px/1.45 var(--f-body); }
@@ -87,8 +87,15 @@ button:disabled { opacity: .5; cursor: default }
 .heatctl .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px }
 
 /* chart */
-.chart { padding: 8px 10px 2px; overflow-x: auto }
-.chart svg { display: block; width: 100%; height: 230px; min-width: 520px }
+.ctools { display: flex; gap: 6px; align-items: center; padding: 0 14px 8px; flex-wrap: wrap }
+.ctools button { font: 600 11px/1 var(--f-body); padding: 5px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); cursor: pointer }
+.ctools button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink) }
+.ctools .sep { flex: 1 }
+.ctools .zb { min-width: 28px; color: var(--ink) }
+.cwrap { padding: 0 10px 4px }
+.cwrap canvas { display: block; width: 100%; height: 520px; border-radius: 4px; background: var(--panel-2); touch-action: pan-y; cursor: crosshair; outline: none }
+.cwrap canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent) }
+@media (max-width: 700px) { .cwrap canvas { height: 380px } }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 0 14px 10px; font-size: 12px; color: var(--muted) }
 .legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px }
 
@@ -205,6 +212,26 @@ button:disabled { opacity: .5; cursor: default }
 
   <div class="grid">
    <div class="main">
+    <section class="panel" id="chartPanel" aria-labelledby="chartTitle">
+      <header><h2 id="chartTitle">Chart</h2><span class="muted" id="chartMeta">candles with Fabio's tools</span></header>
+      <div class="ctools" role="toolbar" aria-label="Chart tools">
+        <button type="button" data-ly="heat" title="Resting bids and offers behind the candles (live feed)">Heatmap</button>
+        <button type="button" data-ly="bubbles" title="Big trades: size of the bubble = size of the trade; green bought at the offer, red sold at the bid">Bubbles</button>
+        <button type="button" data-ly="fp" title="Bid x ask at every price inside each candle; zoom in to read it">Footprint</button>
+        <button type="button" data-ly="value" title="Prior session VAH / POC / VAL, today's developing value, 3-month value">Value areas</button>
+        <button type="button" data-ly="vwap" title="Session VWAP with its 1 and 2 standard deviation bands">VWAP ±σ</button>
+        <button type="button" data-ly="ib" title="Initial balance, overnight and London high / low">IB · ON · London</button>
+        <button type="button" data-ly="delta" title="Delta (sniper) levels: today's and the last swing's">Delta levels</button>
+        <button type="button" data-ly="gamma" title="Options levels: call wall, put wall, zero gamma (context, not part of Fabio's method)">Gamma</button>
+        <button type="button" data-ly="ema" title="EMA 9 and 21 on closes (context only: Fabio uses VWAP, not EMAs)">EMA 9 / 21</button>
+        <button type="button" data-ly="vol" title="Volume and delta of every candle">Volume · Δ</button>
+        <button type="button" data-ly="sig" title="Laya's alerts and the engine's set-ups">Signals</button>
+        <span class="sep"></span>
+        <button type="button" class="zb" id="chZoomOut" aria-label="Zoom out">−</button><button type="button" class="zb" id="chZoomIn" aria-label="Zoom in">+</button><button type="button" class="zb" id="chLatest">Latest</button>
+      </div>
+      <div class="cwrap"><canvas id="chart" tabindex="0" role="img" aria-label="Candle chart with the order-book heatmap, big-trade bubbles, footprints, value areas, VWAP, delta and gamma levels, EMAs, volume and delta. Drag to pan, wheel or plus and minus to zoom, drag the price scale to stretch it, double-click for the latest candles."></canvas></div>
+      <p class="legend" id="chartLegend">Drag to scroll · wheel or + / − to zoom (the footprint appears when zoomed in) · drag the price scale to stretch it · double-click: back to now · click a candle to read it below.</p>
+    </section>
     <section class="panel" id="livePanel" aria-labelledby="liveTitle" hidden>
       <header><h2 id="liveTitle">Live order flow</h2><span class="muted" id="liveMeta">heatmap of the order book, trades, forming candle</span></header>
       <div class="livebar" id="liveBar"></div>
@@ -219,13 +246,6 @@ button:disabled { opacity: .5; cursor: default }
     </section>
     <section class="panel" aria-labelledby="tapeTitle">
       <header><h2 id="tapeTitle">The tape, candle by candle</h2><span class="muted" id="tapeMeta"></span></header>
-      <div class="chart"><svg id="chart" viewBox="0 0 800 230" role="img" aria-label="Recent candles with the prior value area, VWAP and Laya's alerts"></svg></div>
-      <div class="legend">
-        <span><i style="border-color: var(--sell)"></i>Prior VAH</span><span><i style="border-color: var(--accent)"></i>Prior POC</span>
-        <span><i style="border-color: var(--buy)"></i>Prior VAL</span><span><i style="border-color: var(--watch); border-top-style: dashed"></i>VWAP</span>
-        <span><i style="border-color: var(--accent); border-top-style: dotted"></i>Today's POC</span><span><i style="border-color: var(--warn); border-top-style: dashed"></i>Overnight high / low</span>
-        <span>▲▼ Laya alert</span><span>◆ engine set-up</span>
-      </div>
       <ol class="tape" id="tape"></ol>
     </section>
 
@@ -337,7 +357,7 @@ button:disabled { opacity: .5; cursor: default }
     });
   }
   function startLocal(info) {
-    S.local = info; S.mode = "live"; S.state = null; S.candles = []; S.setups = []; S.selected = null;
+    S.local = info; S.mode = "live"; S.state = null; S.candles = []; S.setups = []; S.selected = null; chartReset();
     $("exampleBanner").hidden = true;
     ["setPort", "setToken", "setRepo", "setPython"].forEach(function (f) { var l = $(f).closest("label"); if (l) l.hidden = true; });
     $("askBtn").disabled = false; $("startBtn").disabled = false;
@@ -378,9 +398,9 @@ button:disabled { opacity: .5; cursor: default }
   function poll() {
     if (S.polling || S.mode !== "live") return;
     S.polling = true;
-    Promise.all([curl("/state"), curl("/candles?after=-1&limit=40"), curl("/setups?status=all&limit=12"), curl("/plan")])
+    Promise.all([curl("/state"), curl("/candles?after=-1&limit=" + (CH.loaded ? 40 : 300)), curl("/setups?status=all&limit=12"), curl("/plan")])
       .then(function (res) {
-        S.state = res[0]; S.candles = res[1].candles || []; S.setups = res[2].setups || []; S.plan = res[3].plan || null;
+        S.state = res[0]; chartMerge(res[1].candles, res[1].last_seq); CH.loaded = true; S.candles = (res[1].candles || []).slice(-40); S.setups = res[2].setups || []; S.plan = res[3].plan || null;
         var lastC = S.candles[S.candles.length - 1];
         if (lastC && S.seenAt[lastC.seq] == null) S.seenAt[lastC.seq] = Date.now();
         setPill("bridgePill", "bridgeText", "on", "Bridge: connected");
@@ -539,7 +559,7 @@ button:disabled { opacity: .5; cursor: default }
     var reviewed = S.candles.filter(function (c) { return c.laya_review; }).length;
     $("tapeMeta").textContent = S.candles.length ? reviewed + " of the last " + S.candles.length + " candles read by Laya" : "Waiting for the first closed candle";
     if (!S.selected && S.candles.length) S.selected = S.candles[S.candles.length - 1].seq;
-    renderChart(); renderTape(); renderSetups(); renderPlan(); renderMap(); renderHistory();
+    renderChart(); chartMeta(); renderTape(); renderSetups(); renderPlan(); renderMap(); renderHistory();
     var sel = selectedCandle(); $("askFor").textContent = sel ? "about the " + hhmm(sel.time) + " candle" : "about the selected candle";
     if (S.fpLive && S.live && S.live.forming) renderLiveFootprint(); else renderFootprint(sel);
     $("fpLive").setAttribute("aria-pressed", String(!!S.fpLive));
@@ -981,59 +1001,412 @@ button:disabled { opacity: .5; cursor: default }
     if (S.live.ask != null) { g.fillStyle = cssVar("--accent"); g.fillRect(plotW, y(S.live.ask) - 7, R, 14); g.fillStyle = cssVar("--panel"); g.fillText(fmt(S.live.ask), plotW + 6, y(S.live.ask) + 4); }
   }
 
-  function renderChart() {
-    var svg = $("chart"), W = 800, H = 230, P = { l: 8, r: 60, t: 12, b: 18 };
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
-    var cs = S.candles.slice(-40);
-    var fm = S.live && S.live.forming;
-    if (fm && (!cs.length || String(fm.time) > String(cs[cs.length - 1].time))) {
-      cs = cs.slice(-39).concat([{ seq: "live", time: fm.time, forming: true, context: cs.length ? cs[cs.length - 1].context : {},
-        bar: { open: fm.open, high: fm.high, low: fm.low, close: fm.close } }]);
-    }
-    if (!cs.length) return;
-    var ctx = (cs[cs.length - 1].context) || {};
-    var lo = Infinity, hi = -Infinity;
-    cs.forEach(function (c) { lo = Math.min(lo, c.bar.low); hi = Math.max(hi, c.bar.high); });
-    [ctx.prior_vah, ctx.prior_val, ctx.prior_poc].forEach(function (v) { if (v && v > lo - (hi - lo) && v < hi + (hi - lo)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
-    var pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
-    var y = function (v) { return P.t + (hi - v) / (hi - lo) * (H - P.t - P.b); };
-    var step = (W - P.l - P.r) / cs.length, bw = Math.max(2, step * 0.6);
-    var NS = "http://www.w3.org/2000/svg";
-    var mk = function (tag, attrs) {
-      var e = document.createElementNS(NS, tag), style = "";
-      for (var k in attrs) { if (k === "fill" || k === "stroke") style += k + ":" + attrs[k] + ";"; else e.setAttribute(k, attrs[k]); }
-      if (style) e.setAttribute("style", style);
-      svg.appendChild(e); return e; };
-    var usedY = [];
-    var level = function (v, color, label, dash) {
-      if (!v || v < lo || v > hi) return;
-      mk("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), stroke: color, "stroke-width": 1.2, "stroke-dasharray": dash || "", opacity: 0.9 });
-      var ty = y(v) + 4;
-      for (var guard = 0; guard < 6 && usedY.some(function (u) { return Math.abs(u - ty) < 11; }); guard++) ty += 11;   // labels never overlap
-      usedY.push(ty);
-      var t = mk("text", { x: W - P.r + 4, y: ty, fill: color, "font-size": 11, "font-family": "IBM Plex Mono, monospace" }); t.textContent = label + " " + fmt(v);
-    };
-    level(ctx.prior_vah, "var(--sell)", "VAH"); level(ctx.prior_poc, "var(--accent)", "POC"); level(ctx.prior_val, "var(--buy)", "VAL");
-    level(ctx.developing_poc, "var(--accent)", "dPOC", "2 3");
-    var mm = (S.state && S.state.market_map) || {}, on = mm.overnight;
-    if (on) { level(on.high, "var(--warn)", "ONH", "5 4"); level(on.low, "var(--warn)", "ONL", "5 4"); }
-    var ol = S.state && S.state.options_levels;
-    if (ol && ol.levels) ol.levels.forEach(function (l) { level(l.price, "var(--muted)", String(l.name).slice(0, 10), "1 3"); });
-    var pts = cs.map(function (c, i) { var v = c.context && c.context.vwap; return v ? (P.l + step * i + step / 2) + "," + y(v) : null; }).filter(Boolean);
-    if (pts.length > 1) mk("polyline", { points: pts.join(" "), fill: "none", stroke: "var(--watch)", "stroke-width": 1.4, "stroke-dasharray": "4 3" });
-    cs.forEach(function (c, i) {
-      var x = P.l + step * i + step / 2, up = c.bar.close >= c.bar.open, col = up ? "var(--buy)" : "var(--sell)";
-      mk("line", { x1: x, x2: x, y1: y(c.bar.high), y2: y(c.bar.low), stroke: col, "stroke-width": 1 });
-      var top = y(Math.max(c.bar.open, c.bar.close)), h = Math.max(1.5, Math.abs(y(c.bar.open) - y(c.bar.close)));
-      if (c.forming) mk("rect", { x: x - bw / 2, y: top, width: bw, height: h, fill: "var(--panel)", stroke: col, "stroke-width": 1.5, "stroke-dasharray": "3 2", rx: 1 });
-      else mk("rect", { x: x - bw / 2, y: top, width: bw, height: h, fill: up ? "var(--buy)" : "var(--sell)", opacity: c.seq === S.selected ? 1 : 0.75, rx: 1 });
-      if (c.forming) { var tf = mk("text", { x: x, y: Math.max(10, y(c.bar.high) - 5), fill: "var(--muted)", "font-size": 10, "text-anchor": "middle" }); tf.textContent = "now"; }
-      var r = c.laya_review;
-      if (r && /^alert_long/.test(r.action)) { var t1 = mk("text", { x: x, y: Math.min(H - 4, y(c.bar.low) + 14), fill: "var(--buy)", "font-size": 12, "text-anchor": "middle" }); t1.textContent = "▲"; }
-      if (r && /^alert_short/.test(r.action)) { var t2 = mk("text", { x: x, y: Math.max(10, y(c.bar.high) - 5), fill: "var(--sell)", "font-size": 12, "text-anchor": "middle" }); t2.textContent = "▼"; }
-      if (c.engine_signal) { var t3 = mk("text", { x: x, y: Math.max(10, y(c.bar.high) - (r && /short/.test(r.action) ? 18 : 5)), fill: "var(--accent)", "font-size": 11, "text-anchor": "middle" }); t3.textContent = "◆"; }
-      if (i % 6 === 0) { var tl = mk("text", { x: x, y: H - 4, fill: "var(--muted)", "font-size": 10, "text-anchor": "middle", "font-family": "IBM Plex Mono, monospace" }); tl.textContent = hhmm(c.time); }
+  // ------------------------------------------------------------------ the chart: real-time candles with Fabio's tools (canvas)
+  // Index-based x axis like TradingView: one slot per candle, the forming candle (GET /live, 4x a second) at the right.
+  // Heatmap columns (1 s) and big trades are placed inside their candle by time. Prices autoscale to the visible candles.
+  var CH = { bars: {}, list: [], loaded: false, slot: 10, shift: 0, yZoom: 1, hover: null, drag: null, queued: false, off: null, tick: 0.25,
+             ly: { heat: true, bubbles: true, fp: true, value: true, vwap: true, ib: true, delta: true, gamma: true, ema: true, vol: true, sig: true } };
+  try { var savedLy = JSON.parse(localStorage.getItem("laya-chart-layers") || "null");
+        if (savedLy) Object.keys(savedLy).forEach(function (k) { if (k in CH.ly) CH.ly[k] = !!savedLy[k]; }); } catch (e) {}
+  var FP_SLOT = 56;   // px per candle from which the footprint replaces the candle body
+
+  function chartReset() { CH.bars = {}; CH.list = []; CH.loaded = false; CH.shift = 0; }
+  function chartMerge(list, lastSeq) {
+    var top = CH.list.length ? CH.list[CH.list.length - 1].seq : null;
+    if (lastSeq != null && top != null && lastSeq < top) CH.bars = {};               // the bridge restarted: start over
+    (list || []).forEach(function (c) { if (c && c.bar) CH.bars[c.seq] = c; });
+    var keys = Object.keys(CH.bars).map(Number).sort(function (a, b) { return a - b; });
+    if (keys.length > 600) { keys.slice(0, keys.length - 600).forEach(function (k) { delete CH.bars[k]; }); keys = keys.slice(-600); }
+    CH.list = keys.map(function (k) { return CH.bars[k]; });
+    var lad = null;
+    for (var i = CH.list.length - 1; i >= 0 && !lad; i--) { var L = CH.list[i].footprint_ladder; if (L && L.rows_high_to_low && L.rows_high_to_low.length > 1) lad = L; }
+    if (lad) CH.tick = Math.abs(lad.rows_high_to_low[0][0] - lad.rows_high_to_low[1][0]) / (lad.ticks_per_row || 1) || CH.tick;
+  }
+  function exMs(t) { return Date.parse(String(t).substr(0, 19) + "Z"); }        // exchange wall clock, read as if UTC
+  function chartTf() {
+    var l = CH.list, tf = null;
+    for (var i = Math.max(1, l.length - 30); i < l.length; i++) { var d = exMs(l[i].time) - exMs(l[i - 1].time); if (d > 0 && (tf === null || d < tf)) tf = d; }
+    return tf || ((S.live && S.live.candle_minutes) || 5) * 60000;
+  }
+  /** Closed candles plus the forming one: {time, o, h, l, c, v, d, rows, ladder, card, forming}. */
+  function chartBars() {
+    var out = CH.list.map(function (c) {
+      var b = c.bar, L = c.footprint_ladder;
+      return { seq: c.seq, time: c.time, session: c.session, o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume, d: b.delta, card: c,
+               rows: L && L.rows_high_to_low, tpr: (L && L.ticks_per_row) || 1, bi: (L && L.buy_imbalances) || [], si: (L && L.sell_imbalances) || [],
+               vwap: c.context && c.context.vwap, sd: c.context && c.context.vwap_sd };
     });
+    var f = S.live && S.live.forming, last = out[out.length - 1];
+    if (f && (!last || String(f.time) > String(last.time))) {
+      var mm = (S.state && S.state.market_map) || {}, vw = mm.vwap || {};
+      var rows = (f.rows || []).map(function (r) { return [r[0], r[1], r[2], r[2] - r[1]]; }), bid = {}, ask = {}, bi = [], si = [], tk = (S.live.tick || CH.tick);
+      rows.forEach(function (r) { bid[r[0].toFixed(2)] = r[1]; ask[r[0].toFixed(2)] = r[2]; });
+      rows.forEach(function (r) {                                                      // diagonal imbalances 3:1, as in the engine
+        var b2 = bid[(r[0] - tk).toFixed(2)], a2 = ask[(r[0] + tk).toFixed(2)];
+        if (b2 != null && r[2] > 0 && r[2] >= 3 * b2) bi.push(r[0]);
+        if (a2 != null && r[1] > 0 && r[1] >= 3 * a2) si.push(r[0]);
+      });
+      out.push({ seq: "live", time: f.time, session: last && last.session, o: f.open, h: f.high, l: f.low, c: f.close, v: f.volume, d: f.delta,
+                 rows: rows, tpr: 1, bi: bi, si: si, forming: true, closesIn: f.closes_in_s,
+                 vwap: vw.vwap || (last && last.vwap), sd: vw.sd || (last && last.sd) });
+    }
+    return out;
+  }
+  /** Exchange-time offset of the live clock (heatmap and big trades are stamped in unix ms). */
+  function exOffset() {
+    var L = S.live, f = L && L.forming;
+    if (f && f.closes_in_s != null && L.t) {
+      var o = L.t + f.closes_in_s * 1000 - (L.candle_minutes || 5) * 60000 - exMs(f.time);
+      CH.off = Math.round(o / 900000) * 900000;
+    }
+    return CH.off;
+  }
+  function ema(vals, n) { var k = 2 / (n + 1), e = null; return vals.map(function (v) { e = e == null ? v : v * k + e * (1 - k); return e; }); }
+  function chartQueue() { if (CH.queued) return; CH.queued = true; (window.requestAnimationFrame || setTimeout)(function () { CH.queued = false; drawChart(); }); }
+  function renderChart() { chartQueue(); }
+
+  function chartLevels() {
+    var st = S.state || {}, mm = st.market_map || {}, pr = st.prior_session || {}, lv = [];
+    var add = function (grp, p, col, label, dash, w) { if (CH.ly[grp] && p != null && !isNaN(p) && p > 0) lv.push({ p: +p, col: col, label: label, dash: dash || [], w: w || 1 }); };
+    add("value", pr.vah, "--sell", "VAH", [], 1.4); add("value", pr.poc, "--accent", "POC", [], 1.4); add("value", pr.val, "--buy", "VAL", [], 1.4);
+    var dv = mm.developing_value || {};
+    add("value", dv.vah, "--sell", "dVAH", [2, 3]); add("value", dv.poc, "--accent", "dPOC", [2, 3]); add("value", dv.val, "--buy", "dVAL", [2, 3]);
+    var c3 = st.composition_3_month || {};
+    add("value", c3.vah, "--muted", "3M VAH", [8, 3, 2, 3]); add("value", c3.poc, "--muted", "3M POC", [8, 3, 2, 3]); add("value", c3.val, "--muted", "3M VAL", [8, 3, 2, 3]);
+    var ib = mm.initial_balance || {};
+    add("ib", ib.high, "--ink", "IBH", [6, 3]); add("ib", ib.low, "--ink", "IBL", [6, 3]);
+    var on = mm.overnight || {}, ld = mm.london || {};
+    add("ib", on.high, "--warn", "ONH", [5, 4]); add("ib", on.low, "--warn", "ONL", [5, 4]);
+    add("ib", ld.high, "--warn", "LDN H", [1, 3]); add("ib", ld.low, "--warn", "LDN L", [1, 3]);
+    (mm.delta_levels_today || []).forEach(function (d) { add("delta", d.price, d.trade_side === "Short" ? "--sell" : "--buy", "Δ " + (d.trade_side === "Short" ? "sell" : "buy"), [3, 2], 1.6); });
+    var sw = mm.swing_delta_level; if (sw) add("delta", sw.price, sw.trade_side === "Short" ? "--sell" : "--buy", "swing Δ", [3, 2], 1.6);
+    var ol = st.options_levels; if (ol && ol.levels) ol.levels.forEach(function (l) { add("gamma", l.price, "--gamma", String(l.name || "gamma").replace("Zero gamma", "0 gamma").slice(0, 10), [1, 2], 1.4); });
+    return lv;
+  }
+
+  function drawChart() {
+    var cv = $("chart"); if (!cv) return;
+    var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    var g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    var C = {}; ["--buy", "--sell", "--ink", "--muted", "--line", "--panel", "--panel-2", "--accent", "--watch", "--warn", "--gamma", "--ema1", "--ema2"].forEach(function (k) { C[k] = cssVar(k); });
+    var mono = cssVar("--f-mono"), bars = chartBars(), n = bars.length;
+    cv.dataset.candles = String(n); cv.dataset.forming = String(!!(n && bars[n - 1].forming)); cv.dataset.heat = "0"; cv.dataset.bubbles = "0"; cv.dataset.footprint = "0";
+    if (!n) { g.fillStyle = C["--muted"]; g.font = "12px " + mono; g.fillText("Waiting for the first candle ...", 12, 22); return; }
+    var AX = 100, TB = 20, TOP = 26, volH = CH.ly.vol ? Math.max(50, Math.round((H - TB) * 0.17)) : 0;
+    var plotW = W - AX, plotB = H - TB - volH - (volH ? 6 : 0), plotH = plotB - TOP;
+    var slot = CH.slot, rpad = Math.max(48, slot * 2.5);
+    CH.shift = Math.max(-Math.floor((plotW * 0.6) / slot), Math.min(n - 3, CH.shift));
+    var xc = function (i) { return plotW - rpad - (n - 1 - i + CH.shift) * slot; };
+    var i0 = Math.max(0, Math.floor(n - 1 + CH.shift - (plotW - rpad) / slot) - 1), i1 = Math.min(n - 1, Math.ceil(n - 1 + CH.shift + rpad / slot) + 1);
+    var lo = Infinity, hi = -Infinity;
+    for (var i = i0; i <= i1; i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
+    if (!isFinite(lo)) { lo = bars[n - 1].l; hi = bars[n - 1].h; }
+    var levels = chartLevels(), span0 = Math.max(hi - lo, CH.tick * 8);
+    levels.forEach(function (l) { if (l.p > lo - span0 * 0.35 && l.p < hi + span0 * 0.35) { lo = Math.min(lo, l.p); hi = Math.max(hi, l.p); } });
+    var pad = Math.max((hi - lo) * 0.06, CH.tick * 2), mid = (hi + lo) / 2, half = ((hi - lo) / 2 + pad) * CH.yZoom;
+    lo = mid - half; hi = mid + half;
+    var y = function (p) { return TOP + (hi - p) / (hi - lo) * plotH; };
+    var pxTick = plotH / ((hi - lo) / CH.tick);
+    CH.geo = { plotW: plotW, plotB: plotB, TOP: TOP, n: n, xc: xc, slot: slot, lo: lo, hi: hi, bars: bars, i0: i0, i1: i1 };
+
+    // grid and price scale
+    var raw = (hi - lo) * 44 / plotH, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 2.5, 5, 10].map(function (m) { return m * mag; }).filter(function (s) { return s >= raw; })[0] || raw;
+    step = Math.max(CH.tick, Math.round(step / CH.tick) * CH.tick);
+    g.strokeStyle = C["--line"]; g.lineWidth = 1; g.globalAlpha = 0.55;
+    for (var p = Math.ceil(lo / step) * step; p <= hi; p += step) { g.beginPath(); g.moveTo(0, Math.round(y(p)) + 0.5); g.lineTo(plotW, Math.round(y(p)) + 0.5); g.stroke(); }
+    var every = Math.max(1, Math.ceil(80 / slot));
+    for (i = i0; i <= i1; i++) if (i % every === 0) { g.beginPath(); g.moveTo(Math.round(xc(i)) + 0.5, TOP); g.lineTo(Math.round(xc(i)) + 0.5, plotB); g.stroke(); }
+    g.globalAlpha = 1;
+
+    g.save(); g.beginPath(); g.rect(0, TOP - 6, plotW, plotH + 6); g.clip();
+    var sel = S.selected;
+    for (i = i0; i <= i1; i++) if (bars[i].seq === sel) { g.fillStyle = C["--accent"]; g.globalAlpha = 0.08; g.fillRect(xc(i) - slot / 2, TOP - 6, slot, plotH + 6); g.globalAlpha = 1; }
+
+    // where a unix-ms stamp falls: candle index and fraction of the candle
+    var tf = chartTf(), off = exOffset(), starts = bars.map(function (b) { return exMs(b.time); });
+    var locate = function (tms) {
+      if (off == null) return null;
+      var e = tms - off, a = 0, b = n - 1;
+      if (e < starts[0] || e >= starts[n - 1] + tf) return null;
+      while (a < b) { var m = (a + b + 1) >> 1; if (starts[m] <= e) a = m; else b = m - 1; }
+      if (e >= starts[a] + tf) return null;
+      return { i: a, x: xc(a) - slot / 2 + slot * (e - starts[a]) / tf };
+    };
+
+    // 1. heatmap of the resting book behind the candles
+    if (CH.ly.heat && S.heat.length && off != null) {
+      var sizes = [], hs = S.heat.slice(-600);
+      hs.forEach(function (c) { (c.b || []).forEach(function (l) { sizes.push(l[1]); }); (c.a || []).forEach(function (l) { sizes.push(l[1]); }); });
+      sizes.sort(function (a, b) { return a - b; });
+      var topSz = sizes[Math.floor(sizes.length * 0.92)] || 1, lastPx = -1e9, cw = Math.max(1, slot * ((S.live && S.live.heat_ms) || 1000) / tf), rh = Math.max(1, pxTick);
+      S.heat.forEach(function (c) {
+        var loc = locate(c.t); if (!loc || loc.i < i0 || loc.i > i1 || loc.x - lastPx < 1) return;
+        lastPx = loc.x; cv.dataset.heat = String(+cv.dataset.heat + 1);
+        g.fillStyle = C["--watch"];
+        (c.b || []).forEach(function (l) { if (l[0] < lo || l[0] > hi) return; g.globalAlpha = 0.08 + Math.min(1, Math.pow(l[1] / topSz, 0.5)) * 0.62; g.fillRect(loc.x, y(l[0]) - rh / 2, cw + 0.5, rh); });
+        g.fillStyle = C["--accent"];
+        (c.a || []).forEach(function (l) { if (l[0] < lo || l[0] > hi) return; g.globalAlpha = 0.08 + Math.min(1, Math.pow(l[1] / topSz, 0.5)) * 0.62; g.fillRect(loc.x, y(l[0]) - rh / 2, cw + 0.5, rh); });
+      });
+      g.globalAlpha = 1;
+    }
+
+    // 2. prior value area band and the levels
+    var st = S.state || {}, pr = st.prior_session || {};
+    if (CH.ly.value && pr.vah && pr.val) { g.fillStyle = C["--accent"]; g.globalAlpha = 0.06; g.fillRect(0, y(pr.vah), plotW, y(pr.val) - y(pr.vah)); g.globalAlpha = 1; }
+    levels.forEach(function (l) {
+      if (l.p < lo || l.p > hi) return;
+      g.strokeStyle = C[l.col]; g.lineWidth = l.w; g.setLineDash(l.dash); g.globalAlpha = 0.9;
+      g.beginPath(); g.moveTo(0, Math.round(y(l.p)) + 0.5); g.lineTo(plotW, Math.round(y(l.p)) + 0.5); g.stroke();
+    });
+    g.setLineDash([]); g.lineWidth = 1; g.globalAlpha = 1;
+
+    // 3. VWAP with its bands, the EMAs (lines broken at session changes / gaps)
+    var line = function (val, col, w, dash, alpha) {
+      g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.globalAlpha = alpha || 1; g.beginPath();
+      var on = false;
+      for (var j = i0; j <= i1; j++) {
+        var v = val(j);
+        if (v == null || isNaN(v) || (j > 0 && bars[j].session && bars[j - 1].session && bars[j].session !== bars[j - 1].session)) { if (v == null || isNaN(v)) { on = false; continue; } on = false; }
+        if (!on) { g.moveTo(xc(j), y(v)); on = true; } else g.lineTo(xc(j), y(v));
+      }
+      g.stroke(); g.setLineDash([]); g.lineWidth = 1; g.globalAlpha = 1;
+    };
+    if (CH.ly.vwap) {
+      var band = function (k) { return function (j) { var b = bars[j]; return b.vwap && b.sd ? b.vwap + k * b.sd : null; }; };
+      g.fillStyle = C["--watch"]; g.globalAlpha = 0.07; g.beginPath();
+      var pts = []; for (var j = i0; j <= i1; j++) if (bars[j].vwap && bars[j].sd) pts.push(j);
+      if (pts.length > 1) { pts.forEach(function (j, k) { g[k ? "lineTo" : "moveTo"](xc(j), y(bars[j].vwap + bars[j].sd)); });
+        pts.slice().reverse().forEach(function (j) { g.lineTo(xc(j), y(bars[j].vwap - bars[j].sd)); }); g.closePath(); g.fill(); }
+      g.globalAlpha = 1;
+      line(band(2), C["--watch"], 1, [2, 3], 0.6); line(band(-2), C["--watch"], 1, [2, 3], 0.6);
+      line(band(1), C["--watch"], 1, [5, 3], 0.75); line(band(-1), C["--watch"], 1, [5, 3], 0.75);
+      line(function (j) { return bars[j].vwap; }, C["--watch"], 2);
+    }
+    var e9 = null, e21 = null;
+    if (CH.ly.ema) {
+      var closes = bars.map(function (b) { return b.c; }); e9 = ema(closes, 9); e21 = ema(closes, 21);
+      line(function (j) { return j >= 8 ? e9[j] : null; }, C["--ema1"], 1.5); line(function (j) { return j >= 20 ? e21[j] : null; }, C["--ema2"], 1.5);
+    }
+
+    // 4. candles, or the footprint when zoomed in
+    var fpOn = CH.ly.fp && slot >= FP_SLOT;
+    g.font = "10px " + mono; g.textBaseline = "middle";
+    for (i = i0; i <= i1; i++) {
+      var B = bars[i], x = xc(i), up = B.c >= B.o, col = up ? C["--buy"] : C["--sell"];
+      if (fpOn && B.rows && B.rows.length) {
+        cv.dataset.footprint = String(+cv.dataset.footprint + 1);
+        var rowPx = pxTick * B.tpr, left = x - slot / 2 + 7, right = x + slot / 2 - 3, midX = (left + right) / 2, vmax = 1, poc = null, pv = -1;
+        B.rows.forEach(function (r) { vmax = Math.max(vmax, r[1], r[2]); if (r[1] + r[2] > pv) { pv = r[1] + r[2]; poc = r[0]; } });
+        var fs = Math.min(11, Math.floor(rowPx) - 1), showTxt = fs >= 7 && slot >= 64;
+        if (showTxt) g.font = fs + "px " + mono;
+        B.rows.forEach(function (r) {
+          var yc = y(r[0] + (B.tpr - 1) * CH.tick / 2), top = yc - rowPx / 2, hgt = Math.max(1, rowPx - (rowPx > 4 ? 1 : 0));
+          if (yc < TOP - rowPx || yc > plotB + rowPx) return;
+          var bImb = B.bi.indexOf(r[0]) >= 0, sImb = B.si.indexOf(r[0]) >= 0;
+          g.fillStyle = C["--panel"]; g.globalAlpha = 0.45; g.fillRect(left, top, right - left, hgt);
+          g.fillStyle = C["--sell"]; g.globalAlpha = 0.12 + 0.6 * r[1] / vmax; g.fillRect(left, top, midX - left - 0.5, hgt);
+          g.fillStyle = C["--buy"]; g.globalAlpha = 0.12 + 0.6 * r[2] / vmax; g.fillRect(midX + 0.5, top, right - midX - 0.5, hgt);
+          g.globalAlpha = 1;
+          if (r[0] === poc) { g.strokeStyle = C["--accent"]; g.lineWidth = 1.5; g.strokeRect(left, top, right - left, hgt); g.lineWidth = 1; }
+          if (showTxt) {
+            g.font = (sImb ? "700 " : "") + fs + "px " + mono; g.fillStyle = sImb ? C["--sell"] : C["--ink"]; g.textAlign = "right"; g.fillText(String(Math.round(r[1])), midX - 3, yc);
+            g.font = (bImb ? "700 " : "") + fs + "px " + mono; g.fillStyle = bImb ? C["--buy"] : C["--ink"]; g.textAlign = "left"; g.fillText(String(Math.round(r[2])), midX + 3, yc);
+          } else if (bImb || sImb) { g.fillStyle = bImb ? C["--buy"] : C["--sell"]; g.fillRect(bImb ? right - 2 : left, top, 2, hgt); }
+        });
+        g.textAlign = "left";
+        var cx = x - slot / 2 + 3;                                                      // the candle itself, thin, at the left of its footprint
+        g.strokeStyle = col; g.beginPath(); g.moveTo(cx + 0.5, y(B.h)); g.lineTo(cx + 0.5, y(B.l)); g.stroke();
+        g.fillStyle = col; g.fillRect(cx - 1.5, y(Math.max(B.o, B.c)), 4, Math.max(1, Math.abs(y(B.o) - y(B.c))));
+        if (B.forming) { g.strokeStyle = C["--accent"]; g.setLineDash([3, 2]); g.strokeRect(x - slot / 2 + 1, y(B.h) - 3, slot - 2, y(B.l) - y(B.h) + 6); g.setLineDash([]); }
+      } else {
+        var bw = Math.max(1, Math.round(slot * 0.68)), bt = y(Math.max(B.o, B.c)), bh = Math.max(1, Math.abs(y(B.o) - y(B.c)));
+        g.strokeStyle = col; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(x) + 0.5, y(B.h)); g.lineTo(Math.round(x) + 0.5, y(B.l)); g.stroke();
+        g.fillStyle = col; g.fillRect(Math.round(x - bw / 2), bt, bw, bh);
+      }
+    }
+    g.textBaseline = "alphabetic";
+
+    // 5. big-trade bubbles
+    if (CH.ly.bubbles && S.bigs && S.bigs.length && off != null) {
+      var vis = [], bmax = 1;
+      S.bigs.forEach(function (b) { var loc = locate(b[0]); if (loc && loc.i >= i0 && loc.i <= i1 && b[1] >= lo && b[1] <= hi) { vis.push([loc.x, b]); bmax = Math.max(bmax, b[2]); } });
+      g.font = "600 10px " + mono; g.textAlign = "center"; g.textBaseline = "middle";
+      cv.dataset.bubbles = String(vis.length);
+      vis.forEach(function (v) {
+        var b = v[1], r = 3 + 13 * Math.sqrt(b[2] / bmax), c = b[3] === "B" ? C["--buy"] : b[3] === "A" ? C["--sell"] : C["--muted"];
+        g.fillStyle = c; g.globalAlpha = 0.35; g.beginPath(); g.arc(v[0], y(b[1]), r, 0, Math.PI * 2); g.fill();
+        g.globalAlpha = 0.95; g.strokeStyle = c; g.lineWidth = 1.5; g.stroke(); g.lineWidth = 1;
+        if (r >= 10) { g.fillStyle = C["--ink"]; g.fillText(String(Math.round(b[2])), v[0], y(b[1])); }
+      });
+      g.globalAlpha = 1; g.textAlign = "left"; g.textBaseline = "alphabetic";
+    }
+
+    // 6. Laya's alerts and the engine's set-ups
+    if (CH.ly.sig) {
+      g.font = "12px " + mono; g.textAlign = "center";
+      for (i = i0; i <= i1; i++) {
+        var cd = bars[i].card; if (!cd) continue;
+        var rv = cd.laya_review, xx = xc(i);
+        if (rv && /^alert_long/.test(rv.action)) { g.fillStyle = C["--buy"]; g.fillText("▲", xx, y(bars[i].l) + 15); }
+        if (rv && /^alert_short/.test(rv.action)) { g.fillStyle = C["--sell"]; g.fillText("▼", xx, y(bars[i].h) - 6); }
+        if (cd.engine_signal) { g.fillStyle = C["--accent"]; g.fillText("◆", xx, y(bars[i].h) - (rv && /short/.test(rv.action) ? 19 : 6)); }
+      }
+      g.textAlign = "left";
+    }
+    g.restore();
+
+    g.fillStyle = C["--panel-2"]; g.fillRect(plotW, 0, AX, H);
+    g.strokeStyle = C["--line"]; g.beginPath(); g.moveTo(plotW + 0.5, 0); g.lineTo(plotW + 0.5, H); g.stroke();
+
+    // 7. volume and delta pane
+    if (volH) {
+      var vt = plotB + 6, vb = H - TB, vm = 1;
+      for (i = i0; i <= i1; i++) vm = Math.max(vm, bars[i].v || 0);
+      g.strokeStyle = C["--line"]; g.beginPath(); g.moveTo(0, vt - 3.5); g.lineTo(plotW, vt - 3.5); g.stroke();
+      for (i = i0; i <= i1; i++) {
+        var Bv = bars[i], vw2 = Math.max(1, Math.round(slot * 0.68)), vh = (vb - vt - 2) * (Bv.v || 0) / vm, dh = (vb - vt - 2) * Math.abs(Bv.d || 0) / vm;
+        g.fillStyle = C["--muted"]; g.globalAlpha = 0.28; g.fillRect(Math.round(xc(i) - vw2 / 2), vb - vh, vw2, vh);
+        g.fillStyle = (Bv.d || 0) >= 0 ? C["--buy"] : C["--sell"]; g.globalAlpha = 0.85; g.fillRect(Math.round(xc(i) - vw2 / 2), vb - dh, vw2, dh);
+        g.globalAlpha = 1;
+        if (slot >= 44 && Bv.d != null) { g.font = "10px " + mono; g.textAlign = "center"; g.fillStyle = Bv.d >= 0 ? C["--buy"] : C["--sell"]; g.fillText((Bv.d > 0 ? "+" : "") + Math.round(Bv.d), xc(i), vt + 9); g.textAlign = "left"; }
+      }
+      g.font = "10px " + mono; g.fillStyle = C["--muted"]; g.fillText("Volume", W - AX + 6, vt + 9); g.fillText("Δ (colour)", W - AX + 6, vt + 22);
+    }
+
+    // 8. price scale, level tags, last price
+    var tags = [], lastB = bars[n - 1], lastPrice = (S.live && S.live.last) || lastB.c;
+    levels.forEach(function (l) { if (l.p >= lo && l.p <= hi) tags.push({ y: y(l.p), col: C[l.col], text: l.label + " " + fmt(l.p) }); });
+    tags.sort(function (a, b) { return a.y - b.y; });
+    var lastY = -1e9;
+    tags.forEach(function (t) { t.ty = Math.max(t.y, lastY + 13); lastY = t.ty; });
+    g.font = "11px " + mono; g.fillStyle = C["--muted"]; g.textBaseline = "middle";
+    var lpY = lastPrice >= lo && lastPrice <= hi ? y(lastPrice) : -1e9;
+    for (p = Math.ceil(lo / step) * step; p <= hi; p += step) {
+      var gy = y(p);
+      if (gy > TOP - 4 && gy < plotB && Math.abs(gy - lpY) > 12 && !tags.some(function (t) { return Math.abs(t.ty - gy) < 9; })) g.fillText(fmt(p), plotW + 6, gy);
+    }
+    g.font = "10px " + mono;
+    tags.forEach(function (t) {
+      g.fillStyle = t.col; g.globalAlpha = 0.16; g.fillRect(plotW + 1, t.ty - 6, AX - 1, 12); g.globalAlpha = 1;
+      g.fillRect(plotW + 1, t.ty - 6, 2, 12); g.fillText(t.text, plotW + 5, t.ty);
+    });
+    if (lastPrice >= lo && lastPrice <= hi) {
+      var ly = y(lastPrice), lc = lastB.c >= lastB.o ? C["--buy"] : C["--sell"];
+      g.strokeStyle = lc; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(0, Math.round(ly) + 0.5); g.lineTo(plotW, Math.round(ly) + 0.5); g.stroke(); g.setLineDash([]);
+      var cd2 = lastB.forming && lastB.closesIn != null ? Math.max(0, Math.round(lastB.closesIn)) : null;
+      g.fillStyle = lc; g.fillRect(plotW + 1, ly - 9, AX - 1, cd2 != null ? 30 : 18);
+      g.fillStyle = C["--panel"]; g.font = "600 11px " + mono; g.fillText(fmt(lastPrice), plotW + 6, ly);
+      if (cd2 != null) { g.font = "10px " + mono; g.fillText(Math.floor(cd2 / 60) + ":" + ("0" + cd2 % 60).slice(-2), plotW + 6, ly + 13); }
+    }
+    g.textBaseline = "alphabetic";
+
+    // 9. time scale
+    g.fillStyle = C["--panel-2"]; g.fillRect(0, H - TB, plotW, TB);
+    g.strokeStyle = C["--line"]; g.beginPath(); g.moveTo(0, H - TB + 0.5); g.lineTo(plotW, H - TB + 0.5); g.stroke();
+    g.font = "10px " + mono; g.fillStyle = C["--muted"]; g.textAlign = "center";
+    for (i = i0; i <= i1; i++) if (i % every === 0) {
+      var newDay = i > 0 && bars[i].session && bars[i].session !== bars[i - 1].session;
+      g.fillText(newDay ? String(bars[i].session).substr(5) : hhmm(bars[i].time), xc(i), H - 6);
+    }
+    g.textAlign = "left";
+
+    // 10. crosshair and the read-out of the candle under it (or the last one)
+    var hv = CH.hover, hi2 = n - 1;
+    if (hv && hv.x < plotW && hv.y < H - TB) {
+      hi2 = Math.max(0, Math.min(n - 1, Math.round(n - 1 + CH.shift - (plotW - rpad - hv.x) / slot)));
+      var hx = Math.round(xc(hi2)) + 0.5;
+      g.strokeStyle = C["--muted"]; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(hx, TOP - 6); g.lineTo(hx, H - TB); g.moveTo(0, Math.round(hv.y) + 0.5); g.lineTo(plotW, Math.round(hv.y) + 0.5); g.stroke(); g.setLineDash([]);
+      if (hv.y >= TOP && hv.y <= plotB) {
+        var hp = hi - (hv.y - TOP) / plotH * (hi - lo); hp = Math.round(hp / CH.tick) * CH.tick;
+        g.fillStyle = C["--ink"]; g.fillRect(plotW + 1, hv.y - 9, AX - 1, 18); g.fillStyle = C["--panel"]; g.font = "11px " + mono; g.textBaseline = "middle"; g.fillText(fmt(hp), plotW + 6, hv.y); g.textBaseline = "alphabetic";
+      }
+      var tl = hhmm(bars[hi2].time), tw = g.measureText(tl).width + 12;
+      g.fillStyle = C["--ink"]; g.fillRect(hx - tw / 2, H - TB + 1, tw, TB - 1); g.fillStyle = C["--panel"]; g.textAlign = "center"; g.fillText(tl, hx, H - 6); g.textAlign = "left";
+    }
+    var R = bars[hi2], parts = [[hhmm(R.time) + (R.forming ? " now" : ""), C["--muted"]], ["O " + fmt(R.o), C["--ink"]], ["H " + fmt(R.h), C["--ink"]], ["L " + fmt(R.l), C["--ink"]], ["C " + fmt(R.c), R.c >= R.o ? C["--buy"] : C["--sell"]],
+                 ["Δ " + (R.d > 0 ? "+" : "") + fmt(R.d, 0), (R.d || 0) >= 0 ? C["--buy"] : C["--sell"]], ["Vol " + fmt(R.v, 0), C["--ink"]]];
+    if (R.vwap && CH.ly.vwap) parts.push(["VWAP " + fmt(R.vwap), C["--watch"]]);
+    if (e9 && hi2 >= 8) parts.push(["EMA9 " + fmt(e9[hi2]), C["--ema1"]]);
+    if (e21 && hi2 >= 20) parts.push(["EMA21 " + fmt(e21[hi2]), C["--ema2"]]);
+    var rvw = R.card && R.card.laya_review; if (rvw && rvw.action) parts.push(["Laya: " + String(rvw.action).replace(/_/g, " "), C["--accent"]]);
+    g.font = "11px " + mono; var hx2 = 8;
+    g.fillStyle = C["--panel-2"]; g.globalAlpha = 0.85; g.fillRect(0, 0, plotW, TOP - 8); g.globalAlpha = 1;
+    parts.forEach(function (pt) { if (hx2 > plotW - 40) return; g.fillStyle = pt[1]; g.fillText(pt[0], hx2, 14); hx2 += g.measureText(pt[0]).width + 12; });
+  }
+
+  // pan, zoom, crosshair, select
+  function chartZoom(f, ax) {
+    var G = CH.geo, old = CH.slot, ns = Math.max(3, Math.min(180, old * f));
+    if (G && ax != null) {                                                            // keep the candle under the cursor where it is
+      var rp0 = Math.max(48, old * 2.5), rp1 = Math.max(48, ns * 2.5);
+      var k = (G.plotW - rp0 - ax) / old - CH.shift;                                    // bars to the right of the cursor (relative to latest)
+      CH.shift = (G.plotW - rp1 - ax) / ns - k;
+    }
+    CH.slot = ns; chartQueue();
+  }
+  function chartInit() {
+    var cv = $("chart");
+    var pos = function (e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    cv.addEventListener("pointerdown", function (e) {
+      var p = pos(e), G = CH.geo; CH.drag = { x: p.x, y: p.y, shift: CH.shift, yZoom: CH.yZoom, axis: G && p.x > G.plotW, moved: false };
+      try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+    });
+    cv.addEventListener("pointermove", function (e) {
+      var p = pos(e), d = CH.drag; CH.hover = p;
+      if (d) {
+        if (Math.abs(p.x - d.x) + Math.abs(p.y - d.y) > 3) d.moved = true;
+        if (d.axis) CH.yZoom = Math.max(0.15, Math.min(8, d.yZoom * Math.exp((p.y - d.y) / 160)));
+        else CH.shift = d.shift + (p.x - d.x) / CH.slot;
+      }
+      chartQueue();
+    });
+    cv.addEventListener("pointerup", function (e) {
+      var d = CH.drag, G = CH.geo; CH.drag = null;
+      if (d && !d.moved && G && d.x < G.plotW) {
+        var rp = Math.max(48, CH.slot * 2.5), idx = Math.round(G.n - 1 + CH.shift - (G.plotW - rp - d.x) / CH.slot), b = G.bars[idx];
+        if (b && b.forming) { S.fpLive = true; S.fpTouched = true; render(); }
+        else if (b) { S.selected = b.seq; S.fpLive = false; render(); }
+      }
+    });
+    cv.addEventListener("pointerleave", function () { if (!CH.drag) { CH.hover = null; chartQueue(); } });
+    cv.addEventListener("dblclick", function () { CH.shift = 0; CH.yZoom = 1; chartQueue(); });
+    cv.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) { CH.shift += (e.deltaX || e.deltaY) / CH.slot; chartQueue(); return; }
+      chartZoom(Math.exp(-e.deltaY * 0.0015), pos(e).x);
+    }, { passive: false });
+    cv.addEventListener("keydown", function (e) {
+      var k = e.key;
+      if (k === "ArrowLeft") CH.shift += 3; else if (k === "ArrowRight") CH.shift -= 3;
+      else if (k === "+" || k === "=") return chartZoom(1.25), e.preventDefault();
+      else if (k === "-") return chartZoom(0.8), e.preventDefault();
+      else if (k === "Home" || k === "End") { CH.shift = 0; CH.yZoom = 1; }
+      else return;
+      e.preventDefault(); chartQueue();
+    });
+    $("chZoomIn").onclick = function () { chartZoom(1.35); };
+    $("chZoomOut").onclick = function () { chartZoom(1 / 1.35); };
+    $("chLatest").onclick = function () { CH.shift = 0; CH.yZoom = 1; chartQueue(); };
+    Array.prototype.forEach.call(document.querySelectorAll(".ctools button[data-ly]"), function (b) {
+      var k = b.getAttribute("data-ly");
+      b.setAttribute("aria-pressed", String(!!CH.ly[k]));
+      b.onclick = function () {
+        CH.ly[k] = !CH.ly[k]; b.setAttribute("aria-pressed", String(CH.ly[k]));
+        if (k === "fp" && CH.ly.fp && CH.slot < FP_SLOT) { CH.slot = 96; CH.shift = 0; }   // footprint on: zoom in so it can be read
+        try { localStorage.setItem("laya-chart-layers", JSON.stringify(CH.ly)); } catch (x) {}
+        chartQueue();
+      };
+    });
+    window.addEventListener("resize", chartQueue);
+  }
+  function chartMeta() {
+    var m = $("chartMeta"); if (!m) return;
+    var tfm = Math.round(chartTf() / 60000), live = S.liveOn && S.live && S.live.forming;
+    m.textContent = tfm + "-min candles · " + (S.mode === "example" ? "example data (the heatmap and bubbles need the live feed)"
+      : live ? "live: the forming candle, heatmap, bubbles and footprint update 4× a second"
+      : "closed candles (the forming candle, heatmap and bubbles come with the IB or Databento feed)");
   }
 
   // ------------------------------------------------------------------ Ask Laya (explicit click only)
@@ -1075,7 +1448,7 @@ button:disabled { opacity: .5; cursor: default }
   // ------------------------------------------------------------------ start
   function showExample(reason) {
     S.mode = "example";
-    S.state = EX.state; S.candles = EX.candles; S.setups = EX.setups; S.plan = EX.plan || null; S.history = EX.history || null;
+    S.state = EX.state; S.candles = EX.candles; chartReset(); chartMerge(EX.candles); S.setups = EX.setups; S.plan = EX.plan || null; S.history = EX.history || null;
     $("exampleBanner").hidden = false;
     if (reason) $("exampleText").textContent = reason;
     setPill("bridgePill", "bridgeText", "wait", "Bridge: example data");
@@ -1106,6 +1479,7 @@ button:disabled { opacity: .5; cursor: default }
     };
   });
   window.addEventListener("resize", function () { if (S.liveShown) renderHeat(); });
+  chartInit();
   showExample();                                   // complete at rest: the example renders before any capability answers
   if (/^https?:$/.test(location.protocol) && /^(localhost|127\.0\.0\.1)$/.test(location.hostname))
     localFetch("/local/info").then(function (info) { if (info && info.local) startLocal(info); }).catch(function () {});
@@ -1115,7 +1489,7 @@ button:disabled { opacity: .5; cursor: default }
   claudeApi.use("sample").then(function (s) { S.sample = s; if (!s) $("askBtn").disabled = true; }).catch(function () { $("askBtn").disabled = true; });
   claudeApi.use("desktop").then(function (d) {
     if (d && d.childProcess) {
-      S.desktop = d; S.mode = "live"; S.state = null; S.candles = []; S.setups = []; S.selected = null;
+      S.desktop = d; S.mode = "live"; S.state = null; S.candles = []; S.setups = []; S.selected = null; chartReset();
       $("exampleBanner").hidden = true;
       $("console").textContent = "Laya is off duty. Start her once the bridge shows connected.";
       d.window.setOptions({ titleBarStyle: "hiddenInset", dragHeight: 56, width: 1280, height: 860, minWidth: 760, minHeight: 560 }).catch(function () {});

@@ -5,6 +5,23 @@
 > **Ready check (everything except ATAS): [`READY.md`](READY.md).**
 > **No ATAS: live CME data from Interactive Brokers (about $12–22 a month): [`IB_GUIDE.md`](IB_GUIDE.md), or from Databento (about $199): [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md). Gamma from FlashAlpha.**
 > **Dashboard:** `./start-laya.sh` -> http://localhost:8770 (Laya on every candle, plan, market map, set-ups, Ask Laya, backtests).
+>
+> **The chart** (top of the dashboard) works like TradingView / Tradovate: the forming candle moves 4 times a second, drag to
+> scroll, wheel or + / − to zoom, drag the price scale to stretch it, double-click to come back to now. Each tool switches on
+> and off from its button (all on by default, remembered):
+> - **Heatmap**: resting bids (blue) and offers (gold) behind the candles, one column per second; brighter means more size.
+> - **Bubbles**: big trades (green bought at the offer, red sold at the bid), sized by the trade.
+> - **Footprint**: bid × ask at every price inside each candle when zoomed in, with Fabio's 3:1 diagonal imbalances in bold and the POC boxed.
+> - **Value areas**: prior session VAH / POC / VAL (shaded), today's developing value (dVAH / dPOC / dVAL), the 3-month value.
+> - **VWAP ±σ**: session VWAP with its 1 and 2 standard-deviation bands.
+> - **IB · ON · London**: initial balance high / low, overnight and London high / low.
+> - **Delta levels**: today's delta (sniper) levels and the last swing's delta level.
+> - **Gamma**: call wall, put wall, zero gamma (context only, not part of Fabio's method).
+> - **EMA 9 / 21**: context only. Fabio uses VWAP, not EMAs, and no engine or Laya rule reads them.
+> - **Volume · Δ**: each candle's volume (grey) and delta (colour). **Signals**: Laya's alerts ▲▼ and the engine's set-ups ◆.
+>
+> The heatmap, bubbles and the forming candle need the live feed (IB or Databento). In practice and example mode, the chart shows the closed candles with their footprints and every level.
+> Test: `node app/tests/chart_live_test.cjs`.
 > **Mac in one paste:** `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/charlsmoralesVA/retreat-calculator/main/atas-fabio/bootstrap-mac.sh)"`
 > **Which of Fabio's tools ATAS provides, and what Laya watches: [`FABIO_TOOLS.md`](FABIO_TOOLS.md).**
 > **Backtest on years of data before trading: [`BACKTEST_GUIDE.md`](BACKTEST_GUIDE.md).**

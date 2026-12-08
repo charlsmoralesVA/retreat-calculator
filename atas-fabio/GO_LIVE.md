@@ -56,5 +56,7 @@ history). If Laya's reader stops, the dashboard restarts it; if the whole servic
 
 1. Run one full session, then press **Signal history: last session** on the QA page.
 2. Check the order flow against exchange-flagged trades once (IB infers buyer / seller; see IB_GUIDE.md, "Before you trust it").
-3. Read the timelines of a few signals and Laya's alerts against the chart and Fabio's rules. Each failed rule is filed
+3. On the chart, zoom into a few candles and compare the footprint (bid × ask per price), the bubbles and the heatmap
+   with what IB's own window (or ATAS) shows for the same minutes.
+4. Read the timelines of a few signals and Laya's alerts against the chart and Fabio's rules. Each failed rule is filed
    under Fabio's pillar (bias, location, approach, battle, risk), so a wrong call can be traced to the exact check.

@@ -118,11 +118,13 @@ def main() -> int:
                                        capture_output=True, text=True, timeout=30,
                                        env=dict(os.environ, FLASHALPHA_API_KEY="test-key", FLASHALPHA_BASE=f"http://localhost:{srv.server_port}"))
                     srv.shutdown()
-                    lv = (get("/state").get("options_levels") or {}).get("levels") or []
+                    st2 = get("/state")
+                    lv = (st2.get("options_levels") or {}).get("levels") or []
                     names = {l.get("name") for l in lv}
-                    es = st["last_price"]
                     cw = next((l["price"] for l in lv if l.get("name") == "Call wall"), 0)
-                    gamma_ok = {"Call wall", "Put wall"} <= names and abs(cw - round(6100 * es / 6000 * 4) / 4) < 0.3
+                    # the ES price used for the conversion is read while the feed runs: it can move between our two reads
+                    lo_es, hi_es = sorted([st["last_price"], st2.get("last_price") or st["last_price"]])
+                    gamma_ok = {"Call wall", "Put wall"} <= names and 6100 * lo_es / 6000 - 0.5 <= cw <= 6100 * hi_es / 6000 + 0.5
                     if not gamma_ok:
                         print(g.stdout, g.stderr, lv)
                 f = st.get("feed", {})
