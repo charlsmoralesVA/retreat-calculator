@@ -3,6 +3,7 @@
 # Start the "Fabio Orderflow Strategy" on an ATAS chart (its bridge listens on localhost:8766); Laya waits for it.
 #
 #   ./start-laya.sh                      dashboard at http://localhost:8770 + Laya reading every candle
+#   Settings (product, IB port, model, engine settings) come from laya.env; a variable on the command line wins.
 #   ./start-laya.sh --practice           the same on the practice feed instead of ATAS (about 20 Claude calls)
 #   ./start-laya.sh --databento          LIVE CME data from Databento instead of ATAS (run ./setup-databento.sh once):
 #                                        fabio-live builds the candles, footprint, delta and book walls, closes each candle
@@ -21,6 +22,7 @@
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
+. "$ROOT/laya-env.sh"
 PY="${LAYA_VENV:-$HOME/laya-venv}/bin/python"; [ -x "$PY" ] || PY=python3   # the live feeds run in ~/laya-venv (setup-ib.sh / setup-databento.sh)
 command -v claude >/dev/null 2>&1 || { echo "Claude Code not found: run bootstrap-mac.sh, then 'claude' once to sign in"; exit 1; }
 OPEN=(--open); RUNNER=(--start-runner); PRACTICE=0; DATABENTO=0; IB=0; PASS=()

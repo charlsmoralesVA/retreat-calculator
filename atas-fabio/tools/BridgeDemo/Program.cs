@@ -219,7 +219,7 @@ namespace FabioOrderflow.BridgeDemo
 
         static AggBar B(DateTime t, decimal o, decimal h, decimal l, decimal c, decimal vol, decimal delta)
         {
-            return new AggBar { Bar = new Bar { Time = t, Open = o, High = h, Low = l, Close = c, Volume = vol, Delta = delta }, Levels = Uniform(l, h, vol, delta) };
+            return new AggBar { Bar = new Bar { Time = t, Open = o, High = h, Low = l, Close = c, Volume = vol, Delta = delta, BigBuys = 0, BigSells = 0 }, Levels = Uniform(l, h, vol, delta) };
         }
 
         public static List<AggBar> Build(FabioParams p)

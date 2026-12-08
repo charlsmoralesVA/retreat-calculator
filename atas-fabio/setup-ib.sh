@@ -8,6 +8,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
+. "$ROOT/laya-env.sh"
 PORT="${LAYA_IB_PORT:-4001}"
 PRODUCT="${LAYA_PRODUCT:-ES}"
 # Python for the live feeds: ~/laya-venv (made by bootstrap-mac.sh, or here). Homebrew's own Python refuses pip installs.

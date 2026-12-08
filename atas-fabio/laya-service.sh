@@ -5,6 +5,7 @@
 #
 #   ./laya-service.sh start      start it now and at every login (dashboard: http://localhost:8770)
 #   ./laya-service.sh start --databento   the same on Databento's live CME data instead of ATAS
+#   ./laya-service.sh start --ib          the same on Interactive Brokers (IB Gateway logged in); --practice: practice feed
 #   ./laya-service.sh status     is it running, is the bridge up
 #   ./laya-service.sh logs       the last lines of Laya's log (Ctrl+C to leave)
 #   ./laya-service.sh restart    after an update (git pull)
@@ -14,6 +15,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 NAME="fabio-laya"
+. "$ROOT/laya-env.sh"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
 if ! command -v pm2 >/dev/null 2>&1; then
   echo "pm2 is not installed. Install it with:  npm install -g pm2   (or just run ./start-laya.sh in a Terminal window)"
@@ -22,8 +24,8 @@ fi
 
 case "${1:-status}" in
   start)
-    if pm2 describe "$NAME" >/dev/null 2>&1; then pm2 restart "$NAME" --update-env
-    else pm2 start "$ROOT/start-laya.sh" --name "$NAME" --interpreter bash --time -- --no-open "${@:2}"; fi
+    pm2 delete "$NAME" >/dev/null 2>&1   # recreated each time, so switching between --ib and --practice takes effect
+    pm2 start "$ROOT/start-laya.sh" --name "$NAME" --interpreter bash --time -- --no-open "${@:2}"
     pm2 save >/dev/null
     echo
     echo "Laya runs in the background. Dashboard: http://localhost:8770"
@@ -47,7 +49,7 @@ case "${1:-status}" in
     fi
     if curl -s -m 2 http://localhost:8770/local/info >/dev/null 2>&1; then echo "dashboard: up  (http://localhost:8770)"; else echo "dashboard: down"; fi
     if curl -s -m 2 http://localhost:8766/health >/dev/null 2>&1; then
-      FEEDINFO=$(curl -s -m 2 http://localhost:8766/state | python3 -c "import json,sys; f=json.load(sys.stdin).get('feed'); print('' if not f else 'Databento %s: %s, last trade %ss ago, lag %s ms' % (f.get('contract') or '?', 'LIVE' if f.get('live') else 'catching up', f.get('seconds_since_trade'), f.get('lag_ms')))" 2>/dev/null)
+      FEEDINFO=$(curl -s -m 2 http://localhost:8766/state | python3 -c "import json,sys; f=json.load(sys.stdin).get('feed'); print('' if not f else '%s %s: %s, last trade %ss ago, lag %s ms' % (f.get('source') or 'live feed', f.get('contract') or '?', 'LIVE' if f.get('live') else 'catching up', f.get('seconds_since_trade'), f.get('lag_ms')))" 2>/dev/null)
       if [ -n "$FEEDINFO" ]; then echo "bridge: up ($FEEDINFO)"; else echo "ATAS bridge: up (the strategy is running)"; fi
     else echo "bridge: down (start the Fabio Orderflow Strategy on a chart, or ./laya-service.sh start --databento)"; fi
     ;;

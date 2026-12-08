@@ -345,6 +345,9 @@ button:disabled { opacity: .5; cursor: default }
     var bt = el("button", null, "Backtests"); bt.type = "button"; bt.id = "backtestsBtn";
     bt.onclick = function () { window.open("/reports/", "_blank", "noopener"); };
     $("settingsBtn").parentNode.insertBefore(bt, $("settingsBtn"));
+    var qa = el("button", null, "QA"); qa.type = "button"; qa.id = "qaBtn";
+    qa.onclick = function () { window.open("/qa", "_blank", "noopener"); };
+    $("settingsBtn").parentNode.insertBefore(qa, $("settingsBtn"));
     render(); poll(); pollRunner(); pollLive();
   }
   function pollRunner() {

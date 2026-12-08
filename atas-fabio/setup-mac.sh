@@ -28,6 +28,7 @@ else todo 'Homebrew: run  /bin/bash -c "$(curl -fsSL https://raw.githubuserconte
 
 step ".NET 10 SDK"
 export PATH="$PATH:/usr/local/share/dotnet:$HOME/.dotnet"
+export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-Major}"   # run on the newest .NET installed
 MAX_SDK=$(dotnet --list-sdks 2>/dev/null | sed -E 's/^([0-9]+)\..*/\1/' | sort -n | tail -1)
 if [ -n "$MAX_SDK" ] && [ "$MAX_SDK" -ge 10 ]; then ok ".NET SDK $MAX_SDK"
 else

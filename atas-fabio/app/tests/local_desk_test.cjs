@@ -46,6 +46,7 @@ function raw(method, p, headers, body) {
     ok(await until(async () => (await page.textContent('#bridgeText')) === 'Bridge: connected', 20000), 'local mode: the desk reaches the bridge through the server');
     ok(await page.isHidden('#exampleBanner'), 'no example banner in local mode');
     ok(await page.isVisible('#backtestsBtn'), 'Backtests button shown');
+    ok(await page.isVisible('#qaBtn'), 'QA button shown');
     await page.click('#settingsBtn');
     ok(await page.isHidden('#setPort') && await page.isVisible('#setModel'), 'server-side settings hidden, model / skill still there');
     await page.click('#settingsBtn');
@@ -83,6 +84,16 @@ function raw(method, p, headers, body) {
     ok(rep.status === 200 && rep.body.includes('Fabio orderflow sweep'), 'report served');
     const rev = await raw('GET', '/reports/' + exportName + '-sweep/laya_review.md', { Host: 'localhost:' + DESK });
     ok(rev.status === 200 && rev.body.includes("Laya's review"), "Laya's review of the backtest served");
+    const qp = await browser.newPage();
+    await qp.goto('http://localhost:' + DESK + '/qa');
+    ok(/Recorded session/.test(await qp.textContent('body')), 'QA page lists the recorded sessions');
+    await qp.click('button[data-tool="practice"]');
+    ok(await until(async () => /Laya QA history/.test(await qp.textContent('#out')), 60000), 'QA page runs the history report on the practice session');
+    ok(/Laya QA history/.test(await qp.textContent('#rep')), 'and shows the full report');
+    await qp.click('button[data-tool="doctor"]');
+    ok(await until(async () => /Laya readiness check/.test(await qp.textContent('#out')), 60000), 'QA page runs the readiness check');
+    ok((await raw('POST', '/local/qa', { Host: 'localhost:' + DESK, 'Content-Type': 'application/json' }, '{"tool":"doctor"}')).status === 403, 'a QA run without the desk header is refused');
+    await qp.screenshot({ path: path.join(SP, 'local-qa.png'), fullPage: true });
     await page.screenshot({ path: path.join(SP, 'local-desk.png') });
     await rp.screenshot({ path: path.join(SP, 'local-reports.png'), fullPage: true });
     ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));

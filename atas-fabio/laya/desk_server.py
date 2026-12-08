@@ -11,6 +11,7 @@ What it does, all on this Mac (it listens on 127.0.0.1 only):
   /local/runner         start / stop Laya (laya_runner.py) and read her log
   /local/ask            "Ask Laya about this candle": one Claude Code call with your Fabio skill
   /reports/             backtest reports, and a button that backtests the latest ATAS export (backtest-atas.sh)
+  /qa                   QA: readiness check, the signal-history report and Laya's scorecard, run on demand
 
 Standard library only. Requests that change something need the desk's own header and origin, so other web pages
 cannot drive it.
@@ -142,6 +143,7 @@ class Desk:
         self.runner = Job("Laya", LOGS / "laya-runner.log")
         self.backtest = Job("backtest", LOGS / "backtest.log")
         self.ask_lock = threading.Lock()
+        self.qa_lock = threading.Lock()
 
     def runner_argv(self, model: str, skill: str):
         argv = [sys.executable, "-u", str(HERE / "laya_runner.py"), "--bridge", self.a.bridge]
@@ -195,7 +197,8 @@ class Desk:
 def reports_page(desk: Desk) -> bytes:
     rows = []
     if REPORTS.is_dir():
-        for d in sorted((p for p in REPORTS.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True):
+        for d in sorted((p for p in REPORTS.iterdir() if p.is_dir() and (p / "summary.json").exists()),   # backtests only (not reports/history)
+                        key=lambda p: p.stat().st_mtime, reverse=True):
             s = {}
             try:
                 s = json.loads((d / "summary.json").read_text(encoding="utf-8"))
@@ -244,6 +247,86 @@ poll()})();
 </script></main></body></html>"""
     page = page.replace("__EXPORT__", exp_text).replace("__TABLE__", table)
     page = page.replace("__DISABLED__", "" if exp else 'disabled data-noexport="1"')
+    return page.encode("utf-8")
+
+
+QA_TOOLS = {
+    "doctor": ("Readiness check", lambda prod: ["/bin/bash", str(ROOT / "laya-doctor.sh"), "--quick"]),
+    "history": ("Signal history: every session", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", prod]),
+    "history_last": ("Signal history: last session", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", prod, "--days", "1"]),
+    "scorecard": ("Laya's scorecard", lambda prod: [sys.executable, str(ROOT / "laya" / "scorecard.py"), "--product", prod]),
+    "practice": ("Practice history (last session)", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", "PRACTICE",
+                                                            "--dir", str(ROOT / "data" / "practice" / "history"), "--days", "1"]),
+}
+
+
+def qa_product() -> str:
+    p = re.sub(r"[^A-Z0-9]", "", os.environ.get("LAYA_PRODUCT", "NQ").upper())[:6] or "NQ"
+    return {"MNQ": "NQ", "MES": "ES", "M2K": "RTY", "MYM": "YM"}.get(p, p)
+
+
+def run_qa(tool: str) -> dict:
+    """One QA tool, read-only on the recorded data; returns its terminal output and, for the history, the report."""
+    label, argv = QA_TOOLS[tool]
+    try:
+        r = subprocess.run(argv(qa_product()), cwd=str(ROOT), capture_output=True, text=True, timeout=300)
+        out = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"title": label, "text": f"could not run: {e}", "report": ""}
+    report = ""
+    m = re.search(r"^Report: (.+)$", out, re.M)
+    if m:
+        try:
+            rp = Path(m.group(1).strip())
+            rp = rp if rp.is_absolute() else ROOT / rp
+            if REPORTS.resolve() in rp.resolve().parents:
+                report = rp.read_text(encoding="utf-8")[:400_000]
+        except OSError:
+            pass
+    return {"title": label, "text": out[-60_000:], "report": report}
+
+
+def qa_page() -> bytes:
+    files = []
+    for kind, hist in (("live", ROOT / "data" / "live" / "history"), ("practice", ROOT / "data" / "practice" / "history")):
+        if hist.is_dir():
+            files += [(kind, f) for f in sorted(hist.glob("history-*.jsonl"), reverse=True)[:15]]
+    rows = "".join(f"<tr><td>{html.escape(f.name)}</td><td>{k}</td><td>{f.stat().st_size // 1024} KB</td></tr>" for k, f in files)
+    table = f"<table><tr><th>Recorded session</th><th>Feed</th><th>Size</th></tr>{rows}</table>" if rows else \
+        "<p class=sub>No sessions recorded yet: the history is written while Laya runs on live data (or practice).</p>"
+    buttons = "".join(f'<button data-tool="{k}">{html.escape(v[0])}</button> ' for k, v in QA_TOOLS.items())
+    page = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Laya QA</title><style>
+:root{--bg:#f7f7f5;--panel:#fff;--ink:#1d1d1b;--muted:#6b6b66;--line:#e3e2dc;--accent:#2f5d8a}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--panel:#1d1d1b;--ink:#ecebe6;--muted:#9b9a94;--line:#33332f;--accent:#7fb0e0}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+main{max-width:1040px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0 0 4px}a{color:var(--accent)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0;overflow-x:auto}
+table{border-collapse:collapse;width:100%}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted)}
+button{font:inherit;padding:8px 14px;margin:0 6px 6px 0;border-radius:8px;border:1px solid var(--line);background:var(--accent);color:#fff;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}pre{white-space:pre-wrap;font:12px/1.45 ui-monospace,Menlo,monospace;margin:8px 0 0}
+.sub{color:var(--muted)}h2{font-size:16px;margin:0}
+</style></head><body><main>
+<h1>QA</h1><p class="sub"><a href="/">&larr; back to the desk</a> &middot; product __PROD__ &middot; everything runs on this Mac, on what was recorded; nothing is sent anywhere</p>
+<div class="card">__BUTTONS__<p class="sub">The history report checks every candle's tools, every set-up and why it ended, every signal and Laya's
+reads and rule audits against Fabio's model. The scorecard grades Laya's alerts and decisions. Reports are also saved in reports/history/.</p></div>
+<div class="card" id="outCard" hidden><h2 id="outTitle"></h2><pre id="out"></pre></div>
+<div class="card" id="repCard" hidden><h2>Report</h2><pre id="rep"></pre></div>
+<div class="card">__TABLE__</div>
+<script>
+(function(){var bs=document.querySelectorAll("button[data-tool]");
+Array.prototype.forEach.call(bs,function(b){b.onclick=function(){
+ Array.prototype.forEach.call(bs,function(x){x.disabled=true});
+ document.getElementById("outCard").hidden=false;document.getElementById("outTitle").textContent=b.textContent+" (running...)";
+ document.getElementById("out").textContent="";document.getElementById("repCard").hidden=true;
+ fetch("/local/qa",{method:"POST",headers:{"X-Laya-Desk":"1","Content-Type":"application/json"},body:JSON.stringify({tool:b.getAttribute("data-tool")})})
+ .then(function(r){return r.json()}).then(function(v){
+  document.getElementById("outTitle").textContent=v.title||b.textContent;document.getElementById("out").textContent=v.text||v.error||"";
+  if(v.report){document.getElementById("rep").textContent=v.report;document.getElementById("repCard").hidden=false}
+ }).catch(function(e){document.getElementById("out").textContent=String(e)})
+ .then(function(){Array.prototype.forEach.call(bs,function(x){x.disabled=false})})}});})();
+</script></main></body></html>"""
+    page = page.replace("__PROD__", html.escape(qa_product())).replace("__BUTTONS__", buttons).replace("__TABLE__", table)
     return page.encode("utf-8")
 
 
@@ -297,6 +380,8 @@ def make_handler(desk: Desk, port: int):
                 return self._json(200, desk.backtest.view(_after(path)))
             if path in ("/reports", "/reports/"):
                 return self._send(200, reports_page(desk), "text/html")
+            if path in ("/qa", "/qa/"):
+                return self._send(200, qa_page(), "text/html")
             m = re.match(r"^/reports/([A-Za-z0-9_.\-]+)/([a-z_.]+)$", path)
             if m and m.group(2) in REPORT_FILES:
                 f = REPORTS / m.group(1) / m.group(2)
@@ -344,6 +429,16 @@ def make_handler(desk: Desk, port: int):
                     return self._json(500, {"error": f"Laya could not answer: {e}"})
                 finally:
                     desk.ask_lock.release()
+            if path == "/local/qa":
+                tool = str(data.get("tool", "")) if isinstance(data, dict) else ""
+                if tool not in QA_TOOLS:
+                    return self._json(400, {"error": "unknown QA tool"})
+                if not desk.qa_lock.acquire(blocking=False):
+                    return self._json(429, {"error": "a QA run is already going"})
+                try:
+                    return self._json(200, run_qa(tool))
+                finally:
+                    desk.qa_lock.release()
             if path == "/local/backtest":
                 exp = desk.latest_export()
                 if exp is None:

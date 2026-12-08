@@ -29,10 +29,14 @@ IB 1-minute bars (history, 3 months) --> laya/ib_history.py --> data/ES.ib.bars.
    - *Read-Only API*: **on**. Laya never sends orders.
 4. In Terminal:
    ```bash
-   cd ~/fabio-orderflow/atas-fabio
+   cd ~/retreat-calculator/atas-fabio
    ./setup-ib.sh            # installs ib_async (into ~/laya-venv), builds fabio-live, tests the data, downloads 3 months of history
    ./start-laya.sh --ib     # Laya + dashboard on live IB data   (always on: ./laya-service.sh start --ib)
    ```
+
+Your settings are saved in `laya.env` (made from `laya.env.example` the first time): `LAYA_PRODUCT=NQ` and
+`LAYA_IB_PORT=4001` there, so the commands above need no prefix. `./laya-doctor.sh` says what is left, and
+`./make-app.sh` builds the Laya app for the Desktop. The full checklist is in [`GO_LIVE.md`](GO_LIVE.md).
 
 Laya never sees or stores your IB password. You log in to IB Gateway yourself, and Laya only connects to it on this
 Mac, read-only. Optional gamma levels come from FlashAlpha, set up the same way as in the Databento guide. TWS works

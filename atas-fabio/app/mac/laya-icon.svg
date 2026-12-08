@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f3b5c"/><stop offset="1" stop-color="#0d1a2a"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <!-- value area band -->
+  <rect x="190" y="430" width="644" height="190" rx="10" fill="#7fb0e0" opacity="0.13"/>
+  <line x1="190" y1="525" x2="834" y2="525" stroke="#7fb0e0" stroke-width="6" stroke-dasharray="22 16" opacity="0.55"/>
+  <!-- candles: a sell-off absorbed at value, then buyers win -->
+  <g stroke-linecap="round">
+    <line x1="300" y1="250" x2="300" y2="520" stroke="#e06c5f" stroke-width="14"/>
+    <rect x="262" y="300" width="76" height="170" rx="10" fill="#e06c5f"/>
+    <line x1="440" y1="380" x2="440" y2="690" stroke="#e06c5f" stroke-width="14"/>
+    <rect x="402" y="440" width="76" height="140" rx="10" fill="#e06c5f"/>
+    <line x1="580" y1="470" x2="580" y2="700" stroke="#d9d4c7" stroke-width="14"/>
+    <rect x="542" y="560" width="76" height="40" rx="10" fill="#d9d4c7"/>
+    <line x1="720" y1="250" x2="720" y2="620" stroke="#5fbf8f" stroke-width="14"/>
+    <rect x="682" y="300" width="76" height="270" rx="10" fill="#5fbf8f"/>
+  </g>
+  <text x="512" y="850" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="120" font-weight="700" fill="#ecebe6" letter-spacing="14">LAYA</text>
+</svg>

@@ -9,6 +9,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 SPEED="${1:-1}"
 export PATH="/usr/local/share/dotnet:$HOME/.local/bin:$PATH"
 cd "$ROOT" || exit 1
+. "$ROOT/laya-env.sh"
 command -v dotnet >/dev/null 2>&1 || { echo ".NET not found: run bootstrap-mac.sh first"; exit 1; }
 command -v claude >/dev/null 2>&1 || { echo "Claude Code not found: run bootstrap-mac.sh, then 'claude' once to sign in"; exit 1; }
 

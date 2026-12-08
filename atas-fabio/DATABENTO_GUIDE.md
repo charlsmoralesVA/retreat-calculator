@@ -13,7 +13,7 @@ FlashAlpha (gamma levels, every 30 min) --> laya/gamma_feed.py -----------------
 ## Setup (once, in Terminal)
 
 ```bash
-cd ~/fabio-orderflow/atas-fabio      # wherever the project is
+cd ~/retreat-calculator/atas-fabio      # wherever the project is
 ./setup-databento.sh                 # asks for your Databento key (and optionally FlashAlpha), tests the connection
 ./start-laya.sh --databento          # Laya + dashboard on live data   (always on: ./laya-service.sh start --databento)
 ```

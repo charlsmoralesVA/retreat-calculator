@@ -1,5 +1,6 @@
 # Fabio orderflow monitor for ATAS
 
+> **Going live on Interactive Brokers: [`GO_LIVE.md`](GO_LIVE.md)** - the checklist, the Laya app (`./make-app.sh`), the readiness check (`./laya-doctor.sh`) and the QA page.
 > **Starting the ATAS trial? Follow [`SETUP_GUIDE.md`](SETUP_GUIDE.md)** - everything in order, from the Mac tools to the daily routine.
 > **Ready check (everything except ATAS): [`READY.md`](READY.md).**
 > **No ATAS: live CME data from Interactive Brokers (about $12–22 a month): [`IB_GUIDE.md`](IB_GUIDE.md), or from Databento (about $199): [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md). Gamma from FlashAlpha.**

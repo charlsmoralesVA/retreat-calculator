@@ -8,3 +8,4 @@ reports/
 logs/
 laya/tests/.fast_reads_*.log
 laya/tests/.fake_claude_*.jsonl
+laya.env
