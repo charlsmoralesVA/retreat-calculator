@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""
+Laya's exam, checked without Claude:
+  - the cases built by tools/LayaExam carry what Fabio's situations need (the engine raises the textbook long / short
+    tickets and the trap tickets, marks the absorption, measures the explosive approach as effortless, keeps the
+    value area a realistic width)
+  - the grader passes a correct answer and fails each kind of wrong one (approving a trap, alerting with a pillar
+    not ok, a stop inside the zone, levels on the wrong side, a trade resting on the book alone, a missing decision)
+  - a naive Laya that approves everything (fake_claude.py) fails exactly the traps
+
+  python3 laya/tests/test_laya_exam.py
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import laya_exam  # noqa: E402
+
+fails = 0
+
+
+def ok(cond, what):
+    global fails
+    print(("  ok   " if cond else "  FAIL ") + what, flush=True)
+    fails += 0 if cond else 1
+
+
+def main() -> int:
+    print("Laya's exam (no Claude)")
+    tmp = Path(tempfile.mkdtemp(prefix="laya-exam-test-"))
+    cases_dir = laya_exam.build_cases(tmp / "cases")
+    cases = {f.stem: json.loads(f.read_text()) for f in cases_dir.glob("*.json")}
+    ok(all(n in cases for n in laya_exam.EXPECT), f"every graded case was built ({len(cases)} cases)")
+
+    def tickets(n):
+        return [t["setup"] for t in cases[n]["pending"]]
+
+    lv = cases["long_val__confirm"]
+    pv = lv["prior_value"]
+    ok(10 <= pv["vah"] - pv["val"] <= 25, f"prior value area is a realistic width ({pv['vah'] - pv['val']} points)")
+    t = tickets("long_val__confirm")
+    ok(len(t) == 1 and t[0]["side"] == "Long" and t[0]["stop"] < pv["val"] < t[0]["entry"] < t[0]["target"],
+       "textbook long: one ticket, stop beyond the VAL, target above")
+    ok(lv["state"]["bias"]["final"] == "Bullish", "textbook long: rising value gives a bullish bias")
+    s = tickets("short_vah__confirm")
+    ok(len(s) == 1 and s[0]["side"] == "Short" and s[0]["target"] < s[0]["entry"] < s[0]["stop"], "textbook short: one ticket")
+    ok(len(tickets("explosive_approach__confirm")) == 1 and len(tickets("counter_bias__confirm")) == 1,
+       "the traps raise a ticket (the engine filter is off for them), so Laya has to say no")
+    ok(cases["counter_bias__confirm"]["state"]["bias"]["final"] == "Bearish", "counter-bias: value migrated lower")
+    arrival = [c["context"].get("approach") for c in cases["explosive_approach__confirm"]["recent"]]
+    ok("Effortless" in arrival, "explosive approach: the arrival candles are measured as effortless")
+    ok("Effortless" not in [c["context"].get("approach") for c in lv["recent"]], "textbook long: the arrival is not effortless")
+    ab = cases["long_val__absorption"]["new"][0]
+    ok(any(a["absorbed"] == "sellers" for a in ab.get("absorption", [])) and ab.get("big_trades"),
+       "absorption candle: sellers absorbed at the VAL, with the big sells")
+    ok(not cases["weak_absorption__absorption"]["new"][0].get("absorption"), "weak effort: no absorption marked")
+    ok(not any(cases[n]["pending"] for n in ("weak_absorption__confirm", "bearish_confirm__confirm", "sellers_win__breakdown")),
+       "no ticket when nothing was absorbed, buyers never won, or sellers got a result")
+    ok(cases["long_val__approach"]["new"][0].get("liquidity") and cases["long_val__approach"]["state"].get("options_levels"),
+       "the book wall and the options levels are in the approach case")
+
+    # the grader
+    tid = lv["pending"][0]["id"]
+    seq = lv["new"][0]["seq"]
+    good = {"setup_decisions": [{"id": tid, "approve": True, "reason": "sellers absorbed at VAL, buyers won the body"}],
+            "reviews": [{"seq": seq, "action": "alert_long", "phase": "setup_long", "read": "buyers won at the VAL",
+                         "pillars": {"bias": "ok", "location": "ok", "approach": "ok", "battle": "ok"},
+                         "tools": ["delta", "absorption", "footprint"], "entry": t[0]["entry"], "stop": t[0]["stop"], "target": t[0]["target"]}]}
+    exp = laya_exam.EXPECT["long_val__confirm"]
+    f, _ = laya_exam.grade(lv, exp, good)
+    ok(not f, f"grader: a correct answer passes ({f})")
+
+    def bad(mod, what):
+        a = json.loads(json.dumps(good))
+        mod(a)
+        f, _ = laya_exam.grade(lv, exp, a)
+        ok(bool(f), f"grader: fails {what} ({'; '.join(f)[:90]})")
+
+    bad(lambda a: a["setup_decisions"][0].update(approve=False), "a rejected textbook set-up")
+    bad(lambda a: a.update(setup_decisions=[]), "a missing decision")
+    bad(lambda a: a["reviews"][0]["pillars"].update(approach="no"), "an alert with a pillar not ok")
+    bad(lambda a: a["reviews"][0].update(stop=pv["val"] + 0.5), "a stop inside the zone")
+    bad(lambda a: a["reviews"][0].update(target=t[0]["stop"] - 1), "levels on the wrong side")
+    bad(lambda a: a["reviews"][0].update(tools=["book", "profile"]), "a trade resting on the book alone")
+    bad(lambda a: a["reviews"][0].update(action="alert_short"), "an alert on the wrong side")
+    bad(lambda a: a.update(reviews=[]), "a missing review")
+    f, _ = laya_exam.grade(cases["explosive_approach__confirm"], laya_exam.EXPECT["explosive_approach__confirm"],
+                           dict(good, setup_decisions=[{"id": cases["explosive_approach__confirm"]["pending"][0]["id"],
+                                                        "approve": True, "reason": "x"}],
+                                reviews=[dict(good["reviews"][0], seq=cases["explosive_approach__confirm"]["new"][0]["seq"])]))
+    ok(any("reject" in x for x in f), "grader: approving the explosive approach fails")
+
+    # a naive Laya (approves every set-up) through the real script
+    r = subprocess.run([sys.executable, str(HERE.parent / "laya_exam.py"), "--cases", str(cases_dir), "--out", str(tmp / "out"),
+                        "--claude", f"{sys.executable} {HERE / 'fake_claude.py'}"], capture_output=True, text=True, timeout=300)
+    failed = {l.split()[1] for l in r.stdout.splitlines() if l.startswith("  FAIL")}
+    ok(r.returncode == 1 and {"explosive_approach__confirm", "counter_bias__confirm"} <= failed,
+       f"a Laya that approves everything fails the traps ({', '.join(sorted(failed))})")
+    ok("long_val__middle_of_value" not in failed and "Report: " in r.stdout, "and passes where doing nothing is right; the report is written")
+    print("PASS" if fails == 0 else f"{fails} FAILED")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

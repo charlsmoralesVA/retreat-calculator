@@ -179,6 +179,8 @@ def run(a) -> int:
     if not contracts:
         emit({"e": "error", "fatal": True, "msg": f"IB found no {a.product} futures contract"})
         return 3
+    if getattr(sys.modules.get("ib_async"), "__fake__", False):
+        emit({"e": "info", "msg": "stand-in for IB Gateway (test data, not a market)"})
     emit({"e": "info", "msg": "IB connected: " + ", ".join(c.localSymbol for c in contracts)
           + " (tick-by-tick trades + bid/offer" + ("" if a.no_book else " + 10-level book") + ")"})
 

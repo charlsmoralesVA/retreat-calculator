@@ -94,7 +94,7 @@ namespace FabioOrderflow.LiveFeed
             DateTime _lastTradeUtc = DateTime.MinValue, _lastBookUtc = DateTime.MinValue, _lastEventLocal = DateTime.MinValue;
             double _lagMs = double.NaN;
             long _trades, _ignored;
-            string _feedError = "", _feedNote = "", _feedInfo = "";   // _feedInfo: the feed's own last info line (a test feed says so here)
+            string _feedError = "", _feedNote = "", _feedInfo = ""; bool _feedTest;   // _feedInfo: the feed's own last info line (a test feed says so here)
             readonly List<double> _closeDelays = new List<double>();
             int _restarts;
             bool _skewWarned;
@@ -347,7 +347,10 @@ namespace FabioOrderflow.LiveFeed
                         if (!_live) Log("feed is LIVE (real time): candles now close on the clock at each " + _minutes + "-minute boundary");
                         _live = true; _feedError = ""; _backoff = 2;
                         break;
-                    case "info": _feedInfo = Convert.ToString(d.GetValueOrDefault("msg"), Inv) ?? ""; Log("feed: " + _feedInfo); break;
+                    case "info":
+                        _feedInfo = Convert.ToString(d.GetValueOrDefault("msg"), Inv) ?? "";
+                        if (_feedInfo.IndexOf("not a market", StringComparison.OrdinalIgnoreCase) >= 0) _feedTest = true;   // sticky: test / stand-in feeds say so
+                        Log("feed: " + _feedInfo); break;
                     case "error":
                         _feedError = Convert.ToString(d.GetValueOrDefault("msg"), Inv);
                         Log("FEED ERROR: " + _feedError);
@@ -603,7 +606,7 @@ namespace FabioOrderflow.LiveFeed
                     { "lag_ms", double.IsNaN(_lagMs) ? null : (object)(decimal)Math.Round(_lagMs) },
                     { "trades", _trades }, { "book_levels", _book.Levels },
                     { "close_delay_s_median", _closeDelays.Count == 0 ? null : (object)(decimal)Math.Round(_closeDelays.OrderBy(x => x).ElementAt(_closeDelays.Count / 2), 2) },
-                    { "restarts", _restarts }, { "quiet", quiet }, { "error", _feedError }, { "note", _feedNote }, { "info", _feedInfo },
+                    { "restarts", _restarts }, { "quiet", quiet }, { "error", _feedError }, { "note", _feedNote }, { "info", _feedInfo }, { "test_feed", _feedTest },
                     { "candle_minutes", _minutes }, { "history_bars", _bars.Count }
                 };
                 if (cur != null)

@@ -253,6 +253,10 @@ poll()})();
 QA_TOOLS = {
     "doctor": ("Readiness check", lambda prod: ["/bin/bash", str(ROOT / "laya-doctor.sh"), "--quick"]),
     "chart": ("Chart accuracy (every tool recomputed from the live data)", lambda prod: [sys.executable, str(ROOT / "laya" / "verify_chart.py"), "--product", prod]),
+    "exam": ("Laya's exam (Fabio's scenarios, graded; about 2 minutes, uses Claude)",
+             lambda prod: [sys.executable, str(ROOT / "laya" / "laya_exam.py"), "--parallel", "6",
+                           "--model", os.environ.get("LAYA_MODEL", "sonnet")]
+             + (["--skill-command", os.environ["LAYA_SKILL_COMMAND"]] if os.environ.get("LAYA_SKILL_COMMAND") else [])),
     "history": ("Signal history: every session", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", prod]),
     "history_last": ("Signal history: last session", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", prod, "--days", "1"]),
     "scorecard": ("Laya's scorecard", lambda prod: [sys.executable, str(ROOT / "laya" / "scorecard.py"), "--product", prod]),
@@ -270,7 +274,7 @@ def run_qa(tool: str) -> dict:
     """One QA tool, read-only on the recorded data; returns its terminal output and, for the history, the report."""
     label, argv = QA_TOOLS[tool]
     try:
-        r = subprocess.run(argv(qa_product()), cwd=str(ROOT), capture_output=True, text=True, timeout=300)
+        r = subprocess.run(argv(qa_product()), cwd=str(ROOT), capture_output=True, text=True, timeout=600 if tool == "exam" else 300)
         out = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"title": label, "text": f"could not run: {e}", "report": ""}
@@ -477,6 +481,9 @@ def main() -> int:
     ap.add_argument("--ask-seconds", type=float, default=240)
     ap.add_argument("--exports", default="~/Documents/FabioBacktest", help="where the ATAS indicator writes its exports")
     a = ap.parse_args()
+    os.environ["LAYA_MODEL"] = a.model                               # the QA page's exam asks Laya the same way
+    if a.skill_command:
+        os.environ["LAYA_SKILL_COMMAND"] = a.skill_command
 
     desk = Desk(a)
     try:

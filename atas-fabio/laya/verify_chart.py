@@ -15,6 +15,7 @@ What it checks (each line says ok / FAIL / skip, with how many candles or prices
   profile, VA   today's volume profile = the sum of today's candles; POC / VAH / VAL recomputed from it (70%, Python port
                 of the textbook expansion, written separately from the engine's C#)
   VWAP ±σ       session VWAP and its standard deviation recomputed from the profile (every contract at its price)
+  HVN / LVN     today's high / low volume nodes recomputed from the profile (MarketMap.FindNodes, Python port)
   CVD           session cumulative delta = running sum of the candles' delta; IB high / low = first hour's range
   absorption    every absorption mark sits on its candle's range at a trade zone; the delta was against the zone
   heatmap       every 1-second book column: bids below offers, sorted, positive sizes, last price inside the book
@@ -117,7 +118,7 @@ def check_source(state, live, product):
     ins = str(state.get("instrument") or "")
     if not src:
         res("FAIL", "data source", "no live feed: the bridge is ATAS, practice or example data (start Laya with the IB feed)")
-    elif any(w in (src + " " + str(feed.get("note") or "") + " " + str(feed.get("info") or "")).lower() for w in ("fake", "test data", "not a market", "practice")):
+    elif feed.get("test_feed") or any(w in (src + " " + str(feed.get("note") or "") + " " + str(feed.get("info") or "")).lower() for w in ("fake", "test data", "not a market", "practice")):
         res("FAIL", "data source", f"test feed, not a market: {src} ({feed.get('info') or feed.get('note') or ''})")
     elif not ((live or {}).get("live") or feed.get("live")):
         res("FAIL", "data source", f"{src}: still catching up, not real time yet")
@@ -280,12 +281,53 @@ def check_session(cards, tick, ib_minutes):
         res("skip", "IB", "initial balance not complete in a fully loaded session yet")
 
 
+def find_nodes(p: dict, tick: float, smooth: int = 2, max_each: int = 3) -> list:
+    """HVN / LVN exactly as MarketMap.FindNodes: smooth the histogram over +-2 ticks, HVN = local peak >= 1.25x the
+    average, LVN = local trough <= 0.6x the average with heavier volume on both sides, strongest first, spaced apart."""
+    from fractions import Fraction as F
+    if not p or tick <= 0:
+        return []
+    lo, hi = min(p), max(p)
+    n = int(round((hi - lo) / tick)) + 1
+    if n < 2 * smooth + 3:
+        return []
+    v = [F(0)] * n
+    for px, q in p.items():
+        v[int(round((px - lo) / tick))] += F(str(q))
+    sm = []
+    for i in range(n):
+        w = v[max(0, i - smooth):min(n - 1, i + smooth) + 1]
+        sm.append(sum(w) / len(w))
+    avg = sum(sm) / n
+    if avg <= 0:
+        return []
+    r = max(1, smooth)
+    peaks, troughs = [], []
+    for i in range(r, n - r):
+        near_ = [sm[j] for j in range(i - r, i + r + 1) if j != i]
+        if all(x <= sm[i] for x in near_) and sm[i] >= F(5, 4) * avg:
+            peaks.append((round(lo + i * tick, 2), "HVN", sm[i] / avg))
+        if all(x >= sm[i] for x in near_) and sm[i] <= F(3, 5) * avg \
+                and any(x >= avg for x in sm[:i]) and any(x >= avg for x in sm[i + 1:]):
+            troughs.append((round(lo + i * tick, 2), "LVN", sm[i] / avg))
+    gap = tick * (2 * r + 1)
+
+    def dedupe(lst):
+        kept = []
+        for x in lst:
+            if all(abs(k[0] - x[0]) >= gap - 1e-9 for k in kept):
+                kept.append(x)
+        return kept[:max_each]
+    return dedupe(sorted(peaks, key=lambda x: -x[2])) + dedupe(sorted(troughs, key=lambda x: x[2]))
+
+
 def check_profile(cards, live, tick):
     prof = (live or {}).get("profile")
     mm = (live or {}).get("market_map") or {}
     if not prof:
         res("skip", "profile, VA", "no live profile (needs the live feed during the cash session)")
         res("skip", "VWAP ±σ", "no live profile (needs the live feed during the cash session)")
+        res("skip", "HVN / LVN", "no live profile (needs the live feed during the cash session)")
         return
     p = {float(r[0]): float(r[1]) for r in prof}
     total = sum(p.values())
@@ -304,6 +346,12 @@ def check_profile(cards, live, tick):
         same = near(va["poc"], dv["poc"]) and near(va["vah"], dv["vah"]) and near(va["val"], dv["val"])
         res("ok" if same else "FAIL", "value area", f"developing POC {dv['poc']} VAH {dv['vah']} VAL {dv['val']}"
             + ("" if same else f" vs recomputed {va['poc']} / {va['vah']} / {va['val']}"))
+    if "volume_nodes_today" in mm:
+        exp = [(px, k) for px, k, _ in find_nodes(p, tick)]
+        got = [(round(float(x["price"]), 2), x["kind"]) for x in mm.get("volume_nodes_today") or []]
+        same = exp == got
+        res("ok" if same else "FAIL", "HVN / LVN", f"today's nodes {', '.join(f'{k} {px:g}' for px, k in got) or 'none'}"
+            + ("" if same else f" vs recomputed {', '.join(f'{k} {px:g}' for px, k in exp) or 'none'}"))
     vw = mm.get("vwap") or {}
     if total > 0 and vw.get("vwap") is not None:
         v = sum(px * q for px, q in p.items()) / total

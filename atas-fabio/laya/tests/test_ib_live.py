@@ -64,7 +64,7 @@ def main() -> int:
     live = subprocess.Popen(cmd, stdout=open(tmp / "live.log", "w"), stderr=subprocess.STDOUT,
                             env=dict(env, FAKE_IB_RUN_SECONDS="80"), cwd=str(ROOT))
     runner = None
-    seen = {"live": False, "rows": 0, "heat_b": 0, "heat_a": 0, "bigs": 0, "src": "", "polls": 0, "changes": 0,
+    seen = {"verify": "", "live": False, "rows": 0, "heat_b": 0, "heat_a": 0, "bigs": 0, "src": "", "polls": 0, "changes": 0,
             "heat_px": 0, "incr": False}
     candles, reviews, last_t = [], {}, None
     try:
@@ -103,6 +103,11 @@ def main() -> int:
                 for c in got:
                     if c.get("laya_review"):
                         reviews[c["seq"]] = c["laya_review"]
+                if not seen.get("verified") and seen["live"] and seen["bigs"] >= 1 and seen["rows"] >= 3 and seen["heat_b"] >= 5 and len(got) >= 3:
+                    seen["verified"] = True                     # every chart tool recomputed from what IB delivered
+                    vr = subprocess.run([sys.executable, str(HERE.parent / "verify_chart.py"), "--bridge", f"http://localhost:{PORT}", "--no-report"],
+                                        capture_output=True, text=True, timeout=60)
+                    seen["verify"] = vr.stdout
                 if after:
                     inc = get(f"/live?after={after - 3000}").get("heat") or []
                     seen["incr"] |= 0 < len(inc) < len(heat) and all(col["t"] > after - 3000 for col in inc)
@@ -137,6 +142,16 @@ def main() -> int:
     ok(seen["heat_b"] >= 5 and seen["heat_a"] >= 5 and seen["heat_px"] > 0,
        f"/live: heatmap columns with the resting bids and asks ({seen['heat_b']} bid / {seen['heat_a']} ask levels)")
     ok(seen["incr"], "/live?after= returns only the new heat columns")
+    vlines = {}
+    for l in (seen.get("verify") or "").splitlines():
+        p = l.split()
+        if l.startswith("  ") and len(p) > 2:
+            vlines[p[1] + (" " + p[2] if p[1] in ("value", "VWAP", "data", "card") else "")] = p[0]
+    print("\n".join("     " + l for l in (seen.get("verify") or "").splitlines()[1:]))
+    for k in ("candles", "forming", "profile", "value area", "VWAP ±σ", "HVN", "heatmap", "bubbles"):
+        ok(vlines.get(k) == "ok", f"accuracy check on the IB path: {k} recomputed and equal")
+    ok(not any(v == "FAIL" for k, v in vlines.items() if k != "data source"), "accuracy check on the IB path: nothing else fails")
+    ok(vlines.get("data source") == "FAIL", "the IB stand-in is flagged as test data, never as a live market")
     ok(seen["bigs"] >= 1, f"/live: big trades for the heatmap ({seen['bigs']})")
     ok(seen["changes"] >= seen["polls"] * 0.6, f"/live changes on nearly every 200 ms poll ({seen['changes']}/{seen['polls']})")
     live_c = [c for c in candles if c.get("footprint") and c["bar"].get("volume", 0) > 0]

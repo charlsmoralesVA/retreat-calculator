@@ -61,6 +61,16 @@ def main() -> int:
     bi, si, sbi, ssi = V.imbalances([[101.0, 0, 9, 9], [100.75, 2, 30, 28], [100.5, 5, 40, 35], [100.25, 10, 31, 21], [100.0, 1, 1, 0]], 0.25)
     ok(bi == [100.25, 100.5, 100.75, 101.0] and sbi == [[100.25, 101.0]], f"imbalances: 3:1 diagonal and a stacked run {bi} {sbi}")
     ok(101.0 in bi, "imbalances: against an empty price the engine needs 3 contracts (max(bid, 1))")
+    # two humps (100 and 105) with a thin price between them: HVN at each hump, LVN in the gap
+    prof = {round(95 + i * 0.25, 2): (200 if abs(95 + i * 0.25 - 100) <= 1 or abs(95 + i * 0.25 - 105) <= 1 else
+                                      5 if abs(95 + i * 0.25 - 102.5) <= 0.75 else 40) for i in range(41)}
+    nodes = V.find_nodes(prof, 0.25)
+    kinds = {k for _, k, _ in nodes}
+    hvn = [px for px, k, _ in nodes if k == "HVN"]
+    lvn = [px for px, k, _ in nodes if k == "LVN"]
+    ok(kinds == {"HVN", "LVN"} and any(99 <= x <= 101 for x in hvn) and any(104 <= x <= 106 for x in hvn)
+       and any(101.5 <= x <= 103.5 for x in lvn), f"HVN / LVN: a node on each hump and in the thin gap {nodes and [(p, k) for p, k, _ in nodes]}")
+    ok(V.find_nodes({100.0: 10, 100.25: 10}, 0.25) == [], "HVN / LVN: too few prices, no nodes")
 
     # 2. it catches wrong data
     card = {"seq": 1, "time": "2026-03-09T09:35:00.000", "session": "2026-03-09",
@@ -142,7 +152,7 @@ def main() -> int:
             if lines.get("heatmap") == "ok" and lines.get("bubbles") == "ok" and lines.get("forming") == "ok":
                 break
         print("\n".join("     " + l for l in r.stdout.splitlines()[1:]))
-        for k in ("candles", "forming", "profile", "value area", "VWAP ±σ", "heatmap", "bubbles"):
+        for k in ("candles", "forming", "profile", "value area", "VWAP ±σ", "HVN", "heatmap", "bubbles"):
             ok(lines.get(k) == "ok", f"live: {k} recomputed and equal")
         ok(lines.get("data") == "FAIL", "live: the fake feed is flagged as test data, not a market")
         ok(not any(v == "FAIL" for k, v in lines.items() if k != "data"), "live: nothing else fails")

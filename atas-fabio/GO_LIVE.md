@@ -33,6 +33,8 @@ Settings live in `laya.env` (your copy, never overwritten by updates): `LAYA_PRO
 5. Double-click **Laya**. The dashboard opens at http://localhost:8770 on live NQ.
 6. In the cash session: QA page > **Chart accuracy**. Every line must be `ok` (or `skip` with its reason, for checks
    that need a full session loaded first: run it again after the first hour). A `FAIL` names the tool and the candle.
+7. QA page > **Laya's exam** (about 2 minutes; it uses your Claude plan). It should end `PASSED 12 of 12`. A `FAIL`
+   shows what Fabio's rule required and what Laya answered.
 
 If IB Gateway restarts or the connection drops, the feed reconnects by itself (and fills the gap from IB's trade
 history). If Laya's reader stops, the dashboard restarts it; if the whole service stops, pm2 restarts it.

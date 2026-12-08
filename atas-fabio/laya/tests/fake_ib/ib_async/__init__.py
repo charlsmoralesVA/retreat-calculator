@@ -14,6 +14,7 @@ import random
 import time
 from types import SimpleNamespace as NS
 
+__fake__ = True          # laya/ib_live.py tells fabio-live this is test data, not a market
 StartupFetchNONE = 0
 UTC = dt.timezone.utc
 
