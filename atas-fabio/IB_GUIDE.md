@@ -213,7 +213,10 @@ trade.
   the same username, IB cuts this one off. The feed retries by itself. A second username for the phone avoids this.
 - **IB Gateway restarts once a day** (you choose the time in its settings) and asks for a **new login once a week**.
   Laya waits and reconnects. Log in again when it asks.
-- IB allows 3 tick-by-tick subscriptions at once on a basic account. This uses 2 (trades and quotes) for one product.
+- IB allows tick-by-tick streams for 5 % of your market data lines: **5** with the base 100 lines, and one request per
+  contract every 15 seconds. Laya uses 4: trades and bid/offer for the front month and the next contract (its trades
+  decide the roll). Another program asking for tick-by-tick data on the same username can take the fifth; beyond that IB
+  refuses, and the feed asks again later (16 s, 32 s .. 256 s).
 - The non-professional price applies only if you trade for yourself. A professional pays about $145 a month for CME L2.
 
 ## Costs (check IB's pages before subscribing; prices change)
