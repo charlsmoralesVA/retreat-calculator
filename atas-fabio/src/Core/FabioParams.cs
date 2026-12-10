@@ -70,6 +70,10 @@ namespace FabioOrderflow.Core
         public int BigTradeMin = 60;                         // [Stated] ~60-75 contracts on the 5-minute chart
         public int MaxBigTradesPerBar = 3;                   // [Stated] more than ~3 per candle -> scale the filter up
         public decimal BigTradeScaleUp = 1.25m;              // [Assumed]
+        /// <summary>[Assumed] One aggressor order sweeping the book prints once per price level (CME), and IB can split it further:
+        /// prints with the same time stamp, the same aggressor and prices moving the aggressor's way by at most this many ticks
+        /// a print are added up into one trade before the big-trade filter (like ATAS's cumulative trades). 0 = every print alone.</summary>
+        public int SweepTicks = 8;
         public int EffortBigPrints = 0;                      // [Assumed] 0 = effort measured by delta only
 
         // ---- battle of orders ----

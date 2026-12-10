@@ -271,6 +271,13 @@ namespace FabioOrderflow.Tests
             T.Expect(buy.Contains(101.00m) && buy.Contains(100.75m) && buy.Contains(100.50m) && !buy.Contains(100.25m), "buy imbalances: ask >= 3x the bid one tick lower");
             T.Expect(((List<object>)j["stacked_buy_imbalances"]).Count == 1, "three in a row reported as stacked");
             T.Expect(((List<decimal>)j["sell_imbalances"]).Contains(100.00m), "sell imbalance: bid >= 3x the ask one tick higher");
+            T.Expect(!((List<decimal>)j["sell_imbalances"]).Contains(101.00m), "the high is not a sell imbalance by default (nothing trades above it)");
+            var cg = new CandleCard();
+            CandleCard.FillFootprint(cg, Synth.B(new DateTime(2026, 3, 2, 10, 5, 0), 100, 101, 100, 101, 0, 0),
+                new[] { new PriceLevelVol(101.00m, 9, 4), new PriceLevelVol(100.50m, 5, 7), new PriceLevelVol(100.25m, 1, 12), new PriceLevelVol(100.00m, 8, 2) }, new FabioParams());
+            var jg = cg.LadderJson();
+            T.Expect(((List<decimal>)jg["buy_imbalances"]).SequenceEqual(new[] { 101.00m, 100.50m }) && ((List<decimal>)jg["sell_imbalances"]).SequenceEqual(new[] { 100.50m }),
+                "an untraded price inside the candle counts as 0 on both sides; the low is never a buy imbalance, the high never a sell one");
             T.Expect(Json.Write(c.ToJson()).Contains("footprint_ladder"), "the card Laya reads carries the ladder");
             var wide = Enumerable.Range(0, 120).Select(i => new PriceLevelVol(100m + i * 0.25m, 10, 10)).ToArray();
             var c2 = new CandleCard(); CandleCard.FillFootprint(c2, Synth.B(bar.Time, 100, 130, 100, 120, 0, 0), wide, new FabioParams());

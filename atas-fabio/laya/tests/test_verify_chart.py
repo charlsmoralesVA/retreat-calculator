@@ -60,7 +60,11 @@ def main() -> int:
     ok(va == {"poc": 100.25, "val": 100.25, "vah": 100.75}, f"value area: POC, then two rows at a time on the heavier side {va}")
     bi, si, sbi, ssi = V.imbalances([[101.0, 0, 9, 9], [100.75, 2, 30, 28], [100.5, 5, 40, 35], [100.25, 10, 31, 21], [100.0, 1, 1, 0]], 0.25)
     ok(bi == [100.25, 100.5, 100.75, 101.0] and sbi == [[100.25, 101.0]], f"imbalances: 3:1 diagonal and a stacked run {bi} {sbi}")
-    ok(101.0 in bi, "imbalances: against an empty price the engine needs 3 contracts (max(bid, 1))")
+    ok(101.0 in bi, "imbalances: the high can be a buy imbalance (against the bid one tick lower)")
+    # 100.75 is inside the candle but untraded (0): 101.0 buys 4 >= 3 x max(0, 1); 100.5 sells 5 >= 3 x max(0, 1).
+    # The high (9 sold) is never a sell imbalance and the low (2 bought) never a buy one: nothing trades beyond them.
+    bi2, si2, _, _ = V.imbalances([[101.0, 9, 4, -5], [100.5, 5, 7, 2], [100.25, 1, 12, 11], [100.0, 8, 2, -6]], 0.25)
+    ok(bi2 == [100.5, 101.0] and si2 == [100.5], f"imbalances: the high is never a sell one, the low never a buy one; an untraded price inside counts as 0 {bi2} {si2}")
     # two humps (100 and 105) with a thin price between them: HVN at each hump, LVN in the gap
     prof = {round(95 + i * 0.25, 2): (200 if abs(95 + i * 0.25 - 100) <= 1 or abs(95 + i * 0.25 - 105) <= 1 else
                                       5 if abs(95 + i * 0.25 - 102.5) <= 0.75 else 40) for i in range(41)}
@@ -76,7 +80,7 @@ def main() -> int:
     card = {"seq": 1, "time": "2026-03-09T09:35:00.000", "session": "2026-03-09",
             "bar": {"open": 100.25, "high": 100.75, "low": 100.0, "close": 100.5, "volume": 100, "delta": 20},
             "context": {}, "footprint_ladder": {"rows_high_to_low": [[100.75, 10, 20, 10], [100.5, 10, 20, 10], [100.25, 10, 10, 0], [100.0, 10, 10, 0]],
-                                                  "ticks_per_row": 1, "buy_imbalances": [], "sell_imbalances": [100.75], "stacked_buy_imbalances": [], "stacked_sell_imbalances": []}}
+                                                  "ticks_per_row": 1, "buy_imbalances": [], "sell_imbalances": [], "stacked_buy_imbalances": [], "stacked_sell_imbalances": []}}
     st, _ = states(V.check_candles, [card], 0.25)
     ok(st[0] == "ok", "a consistent candle passes")
     for what, mut in [("volume", lambda c: c["bar"].update(volume=120)), ("delta", lambda c: c["bar"].update(delta=-5)),
@@ -109,6 +113,33 @@ def main() -> int:
         ok("wrong index" in str(e), f"gamma feed: refuses SPX levels for NQ ({e})")
     G.futures_root = lambda bridge: "ES"
     ok(G.pick_symbol("auto", "") == "SPX" and G.pick_symbol("SPY", "") == "SPY", "gamma feed: ES -> SPX (SPY allowed)")
+    # gamma feed: index and futures prices are paired in time, and a stale index price is refused
+    conv, src = G.to_es({"Call wall": 21500.0}, 21000.0, 21189.0, "NDX")
+    ok(conv["Call wall"] == round(21500 * 21189 / 21000 * 4) / 4 and "x 1.0090" in src, f"gamma feed: NDX -> NQ with the futures premium ({conv}, {src})")
+    for es_, why in ((21420.0, "+2.0 % up since FlashAlpha's price: inside carry"), ):
+        ok(G.to_es({"Call wall": 21500.0}, 21000.0, es_, "NDX")[0]["Call wall"] > 21500, f"gamma feed: {why}")
+    try:
+        G.to_es({"Call wall": 21500.0}, 21000.0, 21800.0, "NDX"); ok(False, "gamma feed: a 3.8 % premium (stale index price) is refused")
+    except RuntimeError as e:
+        ok("stale" in str(e), f"gamma feed: a 3.8 % premium (stale index price) is refused ({str(e)[:70]})")
+    try:
+        G.to_es({"Call wall": 21500.0}, 21000.0, 20800.0, "NDX"); ok(False, "gamma feed: a -1 % discount is refused")
+    except RuntimeError as e:
+        ok("stale" in str(e), "gamma feed: a -1 % discount (futures below the index) is refused")
+    ok(G.to_es({"Call wall": 520.0}, 512.0, 21189.0, "QQQ")[0]["Call wall"] == round(520 * 21189 / 512 * 4) / 4, "gamma feed: QQQ (an ETF) converts without the index bound")
+    _, _, ts = G.extract({"data": {"as_of": "2026-12-10T15:04:05Z", "underlying_price": 21000, "call_wall": 21500}})
+    ok(ts is not None and ts.hour == 15 and ts.minute == 4, f"gamma feed: FlashAlpha's time stamp is read ({ts})")
+    ok(G.parse_time(1765379045) is not None and G.parse_time("2026-12-19") is None, "gamma feed: unix time read, a bare date (expiry) ignored")
+    import datetime as _dt
+    G.es_price = lambda bridge: 21189.0
+    G.es_price_at = lambda bridge, t: 21100.0
+    ok(G.pair_futures("", _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(seconds=60))[0] == 21189.0, "gamma feed: a fresh index price pairs with the live futures price")
+    ok(G.pair_futures("", _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=40))[0] == 21100.0, "gamma feed: an older one pairs with the futures candle of its time")
+    G.es_price_at = lambda bridge, t: None
+    try:
+        G.pair_futures("", _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=40)); ok(False, "gamma feed: unpaired old price refused")
+    except RuntimeError as e:
+        ok("cannot pair" in str(e), "gamma feed: an old index price with no futures candle of its time is refused")
 
     # 3. practice bridge: the engine's numbers against the recomputation
     subprocess.run(["dotnet", "build", str(ROOT / "tools" / "BridgeDemo"), "-v", "q", "--nologo"], check=True, capture_output=True)

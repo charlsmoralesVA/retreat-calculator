@@ -107,6 +107,7 @@ namespace FabioOrderflow.Tests
             T.Expect(m.ValueHistory.Skip(1).All(v => v.ShiftVsPrevious == "higher"), "each session's value marked higher than the one before");
             var json = Json.Write(m.ToJson());
             T.Expect(json.Contains("developing_value") && json.Contains("upper_1sd") && json.Contains("value_history") && json.Contains("london"), "map serialised for Laya");
+            T.Expect(m.SessionCvdMissing == 0 && !json.Contains("session_cvd_note"), "every candle had order flow: the session CVD is complete (no partial note)");
 
             // next evening: the overnight starts again
             var eve = Synth.B(day.AddHours(18), 4530, 4531, 4529, 4530.5m, 200, 0);
@@ -114,6 +115,26 @@ namespace FabioOrderflow.Tests
             var eve2 = Synth.B(day.AddHours(18).AddMinutes(5), 4530, 4531, 4529, 4530.5m, 200, 0);
             st = engine.Update(idx++, eve2, Synth.Uniform(eve2.Low, eve2.High, eve2.Volume, eve2.Delta), true);
             T.Expect(st.Map.Overnight.Valid && st.Map.Overnight.Low == 4529m, "the next overnight starts fresh after the session");
+            // the forming overnight candle moves the live overnight high at once; the overnight profile takes it when it closes
+            var pocBefore = st.Map.Overnight.Poc;
+            var eve2b = Synth.B(day.AddHours(18).AddMinutes(5), 4530, 4533, 4529, 4532.5m, 260, 40);
+            st = engine.Update(idx - 1, eve2b, Synth.Uniform(eve2b.Low, eve2b.High, eve2b.Volume, eve2b.Delta), true);
+            T.Expect(st.Map.Overnight.High == 4533m && st.Map.Overnight.Low == 4529m, "a new overnight high counts while its candle is still forming");
+            T.Expect(st.Map.Overnight.Poc == pocBefore, "the overnight profile takes the forming candle only when it closes");
+
+            // a session partly rebuilt from 1-minute history (no delta): the CVD says it is partial
+            var e2 = new FabioEngine(p); int i2 = 0; EngineState s2 = null; var cards2 = new List<CandleCard>();
+            var d2 = new DateTime(2026, 3, 16);
+            for (int n = 0; n < 6; n++)
+            {
+                decimal c = 4600m + n * 0.25m;
+                var b = Synth.B(Synth.Open(d2, n), c, c + 0.75m, c - 0.75m, c + 0.25m, 1000, n < 3 ? 0 : 120);
+                s2 = e2.Update(i2++, b, Synth.Uniform(b.Low, b.High, b.Volume, b.Delta), true);
+                cards2.AddRange(s2.ClosedCandles);
+            }
+            T.Eq(3, s2.Map.SessionCvdMissing, "three candles of the session have no order flow");
+            T.Expect(Json.Write(s2.Map.ToJson()).Contains("session_cvd_note"), "the map tells Laya the session CVD is partial");
+            T.Expect(cards2.Count > 0 && Json.Write(cards2.Last().ToJson()).Contains("session_cvd_note"), "the candle card carries the partial-CVD note");
             T.Expect(json.Contains("swing_delta_level"), "the swing delta (sniper) level is in the map");
 
             // swing delta (sniper) level: profile dragged over the last swing leg only

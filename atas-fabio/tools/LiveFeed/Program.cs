@@ -71,9 +71,12 @@ namespace FabioOrderflow.LiveFeed
             // real-time view for the dashboard (GET /live)
             readonly object _heatLock = new object();
             readonly List<Dictionary<string, object>> _heat = new List<Dictionary<string, object>>();
-            readonly List<object[]> _bigs = new List<object[]>();          // [unix ms, price, size, side]
+            readonly List<object[]> _bigs = new List<object[]>();          // [unix ms, price, size, side, seq]
+            long _bigSeq;                                                     // the dashboard asks for big trades after the last seq it has
             decimal _hBuy, _hSell, _lastPx;
             volatile string _liveJson = "{}";
+            long _liveVer;                                                    // +1 at each /live snapshot (long-poll: ?v=<last seen>&wait=ms)
+            readonly object _liveSig = new object();
             bool _exitWhenFeedEnds;
 
             LayaBridge _bridge;
@@ -94,7 +97,7 @@ namespace FabioOrderflow.LiveFeed
             bool _live;
             string _feedSymbol = "";
             decimal _lastTs, _resumeAfterTs;
-            DateTime _lastTradeUtc = DateTime.MinValue, _lastBookUtc = DateTime.MinValue, _lastEventLocal = DateTime.MinValue;
+            DateTime _lastTradeUtc = DateTime.MinValue, _lastBookUtc = DateTime.MinValue, _lastEventLocal = DateTime.MinValue, _lastTradeLocal = DateTime.MinValue;
             double _lagMs = double.NaN;
             long _trades, _ignored;
             long _formingTrades = -1;                                      // _trades when the engine last saw the forming candle
@@ -376,7 +379,7 @@ namespace FabioOrderflow.LiveFeed
                         _live = false;
                         if (_exitWhenFeedEnds)
                         {
-                            foreach (var b in _agg.Flush()) CloseBar(b, true);
+                            CloseAll(true);
                             PublishState(); _stop = true; return;
                         }
                         int wait = code == 3 ? 300 : _backoff;           // 3 = bad API key / not licensed: no point retrying quickly
@@ -444,17 +447,35 @@ namespace FabioOrderflow.LiveFeed
                 }
                 if (tick.Time < _closedUntil) tick.Time = _closedUntil;       // a late trade of a closed candle counts in the next one
                 _lastPx = tick.Price;
+                _lastTradeLocal = DateTime.UtcNow;
                 if (_live)
                 {
                     if (tick.Aggressor == Side.Long) _hBuy += tick.Volume; else if (tick.Aggressor == Side.Short) _hSell += tick.Volume;
-                    if (_agg.Big.IsBig(tick.Volume))
-                        lock (_heatLock)
-                        {
-                            _bigs.Add(new object[] { UnixMs(utc), tick.Price, tick.Volume, side });
-                            if (_bigs.Count > 400) _bigs.RemoveAt(0);
-                        }
                 }
-                foreach (var b in _agg.Add(tick)) CloseBar(b, false);
+                var done = _agg.Add(tick);
+                TakeBigs();                                                     // before the candle closes: its card lists them
+                foreach (var b in done) CloseBar(b, false);
+            }
+
+            /// <summary>The big trades (whole aggressor orders, see TickAggregator) the aggregator completed: the chart's bubbles.</summary>
+            void TakeBigs()
+            {
+                var bp = _agg.TakeBigTrades();
+                if (!_live || bp.Count == 0) return;
+                lock (_heatLock)
+                    foreach (var x in bp)
+                    {
+                        _bigs.Add(new object[] { UnixMs(ToUtc(x.Time)), x.Price, x.Volume, x.Side == Side.Long ? "B" : "A", ++_bigSeq });
+                        if (_bigs.Count > 400) _bigs.RemoveAt(0);
+                    }
+            }
+
+            /// <summary>Closes the forming candle (clock, roll, end of feed), with its last big trade.</summary>
+            void CloseAll(bool byClock)
+            {
+                var done = _agg.Flush();
+                TakeBigs();
+                foreach (var b in done) CloseBar(b, byClock);
             }
 
             void Book(Dictionary<string, object> d)
@@ -480,7 +501,7 @@ namespace FabioOrderflow.LiveFeed
             /// <summary>A new front month: the old contract's last candle ends here, and all history moves by the roll offset.</summary>
             void Roll(RollEvent r)
             {
-                foreach (var b in _agg.Flush()) CloseBar(b, false);
+                CloseAll(false);
                 File.AppendAllText(_cachePath, BarFile.RollLine(r) + "\n");
                 decimal adj = Math.Round(r.Offset / _p.TickSize) * _p.TickSize;
                 foreach (var ab in _bars)
@@ -501,7 +522,7 @@ namespace FabioOrderflow.LiveFeed
                 var end = _agg.OpenWindow.AddMinutes(_minutes);
                 var nowEx = ExchangeTime.FromUtc(DateTime.UtcNow, _zone);
                 if (nowEx < end + _grace) return;
-                foreach (var b in _agg.Flush()) CloseBar(b, true);
+                CloseAll(true);
             }
 
             void FormingUpdate()
@@ -587,11 +608,15 @@ namespace FabioOrderflow.LiveFeed
             void BuildLive()
             {
                 var now = DateTime.UtcNow;
+                // an aggressor order's prints arrive together: once none came for a moment the order is complete, so its
+                // bubble shows now rather than at the next trade
+                if (_agg != null && _agg.HasPending && (now - _lastTradeLocal).TotalMilliseconds > 30) { _agg.SealPending(); TakeBigs(); }
                 var d = new Dictionary<string, object>
                 {
                     { "t", UnixMs(now) }, { "source", _source }, { "contract", _feedSymbol }, { "live", _live }, { "last", _lastPx },
                     { "lag_ms", double.IsNaN(_lagMs) ? null : (object)(decimal)Math.Round(_lagMs) }, { "tick", _p.TickSize },
-                    { "heat_ms", _heatMs }, { "candle_minutes", _minutes }
+                    { "heat_ms", _heatMs }, { "candle_minutes", _minutes },
+                    { "big_trade_min", _agg == null ? _p.BigTradeMin : _agg.Big.Threshold }      // the filter now (60 for NQ, scaled up above 3 a candle)
                 };
                 var bids = new List<KeyValuePair<decimal, decimal>>(); var asks = new List<KeyValuePair<decimal, decimal>>();
                 _book.CopyTo(bids, asks);
@@ -603,32 +628,53 @@ namespace FabioOrderflow.LiveFeed
                 // (the engine otherwise sees the forming candle every --state-ms, and /live is rebuilt every --live-ms)
                 if (_formingTrades != _trades) FormingUpdate();
                 if (_st != null && _st.Map != null) d["market_map"] = _st.Map.ToJson();
-                if (_engine != null && _st != null && _st.InRth) d["profile"] = _engine.DevelopingProfileRows();
+                bool rth = _st != null && _st.InRth;
+                d["rth"] = rth;                                                 // false: the overnight session (the chart keeps it apart)
+                if (_engine != null && rth) d["profile"] = _engine.DevelopingProfileRows();
                 var cur = _agg == null ? null : _agg.Current();
                 if (cur != null)
                 {
                     var b = cur.Bar;
                     d["forming"] = new Dictionary<string, object>
                     {
-                        { "time", b.Time }, { "open", b.Open }, { "high", b.High }, { "low", b.Low }, { "close", b.Close },
+                        { "time", b.Time }, { "session", rth ? (object)b.Time.ToString("yyyy-MM-dd", Inv) : null }, { "open", b.Open }, { "high", b.High }, { "low", b.Low }, { "close", b.Close },
                         { "volume", b.Volume }, { "delta", b.Delta }, { "big_buys", b.BigBuys }, { "big_sells", b.BigSells },
                         { "closes_in_s", Math.Round((decimal)(ToUtc(b.Time.AddMinutes(_minutes)) - now).TotalSeconds, 1) },
                         // footprint ladder, high to low: [price, sold at the bid, bought at the offer]
                         { "rows", cur.Levels.OrderByDescending(l => l.Price).Select(l => (object)new List<object> { l.Price, decimal.Round(l.Bid, 2), decimal.Round(l.Ask, 2) }).ToList() }
                     };
                 }
-                _liveJson = Json.Write(d);
+                lock (_liveSig) { _liveVer++; d["v"] = _liveVer; _liveJson = Json.Write(d); Monitor.PulseAll(_liveSig); }
             }
 
             string LiveEndpoint(string path, System.Collections.Specialized.NameValueCollection q)
             {
                 if (path != "/live") return null;
                 decimal after; decimal.TryParse(q["after"] ?? "0", NumberStyles.Number, Inv, out after);
+                // long-poll: a dashboard that has seen snapshot v waits (at most `wait` ms, 2 s cap) for the next one, so each
+                // snapshot reaches the screen as soon as it is built (every --live-ms) instead of at the next timed poll
+                long seen; int wait;
+                if (long.TryParse(q["v"] ?? "", NumberStyles.Integer, Inv, out seen) && int.TryParse(q["wait"] ?? "0", NumberStyles.Integer, Inv, out wait) && wait > 0)
+                {
+                    var until = DateTime.UtcNow.AddMilliseconds(Math.Min(wait, 2000));
+                    lock (_liveSig)
+                        while (_liveVer <= seen)
+                        {
+                            int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                            if (left <= 0) break;
+                            Monitor.Wait(_liveSig, left);
+                        }
+                }
                 var d = Json.Parse(_liveJson) as Dictionary<string, object> ?? new Dictionary<string, object>();
                 lock (_heatLock)
                 {
                     d["heat"] = _heat.Where(c => (decimal)c["t"] > after).Cast<object>().ToList();
-                    d["big_trades"] = _bigs.Where(x => (decimal)x[0] > after).Select(x => (object)x.ToList()).ToList();
+                    // big trades by their own sequence (?bafter=): they are stamped with the exchange's trade time and reach
+                    // us late, so "newer than the last heat column" (our clock) could skip one
+                    long bafter;
+                    bool bySeq = long.TryParse(q["bafter"] ?? "", NumberStyles.Integer, Inv, out bafter);
+                    d["big_trades"] = _bigs.Where(x => bySeq ? (long)x[4] > bafter : (decimal)x[0] > after).Select(x => (object)x.ToList()).ToList();
+                    d["big_seq"] = _bigSeq;
                 }
                 return Json.Write(d);
             }

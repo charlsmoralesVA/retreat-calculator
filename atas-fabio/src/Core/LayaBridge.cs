@@ -70,6 +70,7 @@ namespace FabioOrderflow.Core
                     CreatedUtc = nowUtc, Instrument = instrument ?? "", Setup = s,
                     Status = needsApproval ? TicketStatus.Pending : TicketStatus.Auto
                 };
+                if (s != null) s.TicketId = t.Id;            // the candle card names its ticket (chart: Laya's decision on the signal)
                 _tickets.Add(t);
                 if (_tickets.Count > MaxKept) _tickets.RemoveAt(0);
                 Log("setup", t.ToJson(), nowUtc);
@@ -460,6 +461,7 @@ namespace FabioOrderflow.Core
             if (st.Prior != null && st.Prior.Stats != null)
                 d["prior_session"] = new Dictionary<string, object>
                 {
+                    { "session", st.Prior.Date.ToString("yyyy-MM-dd") },
                     { "poc", st.Prior.Stats.Poc }, { "vah", st.Prior.Stats.Vah }, { "val", st.Prior.Stats.Val },
                     { "high", st.Prior.High }, { "low", st.Prior.Low }, { "close", st.Prior.Close }
                 };

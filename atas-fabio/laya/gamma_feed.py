@@ -9,7 +9,10 @@ Context only: Fabio's method (SKILL.md) does not use options data; Laya treats t
   options: --symbol auto (default: NDX for NQ / MNQ, SPX for ES / MES; or SPY, QQQ ...) --minutes 30 --max-per-day 20 --bridge http://localhost:8766 --once
 
 The key: FLASHALPHA_API_KEY, else the macOS Keychain item "laya-flashalpha" (setup-databento.sh stores it).
-Index levels (SPX, SPY) are converted to ES with the ratio ES / index at fetch time (ES = SPX + carry, SPY ~ SPX / 10).
+Index levels (NDX, SPX, QQQ, SPY) are converted to futures prices with the ratio futures / index, both taken at the same
+moment: the live futures price when FlashAlpha's index price is fresh, else the futures candle at FlashAlpha's time stamp.
+Nothing is posted when the futures price is not live, when the index price is too old to pair, or when NDX / SPX against
+the future gives a premium outside what carry can explain (-0.6 % .. +3 %): a stale index price would move every level.
 FlashAlpha's free tier covers single stocks only; SPX / SPY need a paid plan (check flashalpha.com/pricing).
 """
 import argparse
@@ -33,6 +36,9 @@ NAMES = [("call_wall", "Call wall"), ("put_wall", "Put wall"), ("gamma_flip", "G
          ("zero_gamma", "Gamma flip (zero gamma)"), ("max_pain", "Max pain"),
          ("highest_oi_strike", "Highest open interest"), ("0dte_magnet", "0DTE magnet")]
 SPOT_KEYS = ("underlying_price", "spot", "spot_price", "price", "last", "underlying")
+TIME_KEYS = ("as_of", "asof", "timestamp", "updated_at", "last_updated", "quote_time", "spot_time", "time")
+BASIS = (-0.006, 0.03)          # futures / index - 1 for NDX, SPX: carry (rates - dividends) to expiry; outside = a stale price
+FRESH_S = 300                   # an index price this old or newer is paired with the live futures price
 
 
 def api_key() -> str:
@@ -69,9 +75,22 @@ def num(v):
         return None
 
 
+def parse_time(v):
+    """FlashAlpha's time stamp (ISO text or unix seconds / ms) as an aware UTC datetime, or None."""
+    try:
+        if isinstance(v, (int, float)) and v > 1e9:
+            return dt.datetime.fromtimestamp(v / 1000 if v > 1e12 else v, dt.timezone.utc)
+        if isinstance(v, str) and len(v) >= 16 and v[4] == "-":
+            t = dt.datetime.fromisoformat(v.strip().replace("Z", "+00:00").replace(" ", "T"))
+            return t if t.tzinfo else t.replace(tzinfo=NY or dt.timezone.utc).astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
 def extract(resp: dict):
-    """Returns ({name: price}, spot) from a FlashAlpha levels / gex response, whatever nesting it uses."""
-    found, spot = {}, None
+    """Returns ({name: price}, spot, spot time or None) from a FlashAlpha levels / gex response, whatever nesting it uses."""
+    found, spot, ts = {}, None, None
     stack = [resp]
     while stack:
         d = stack.pop()
@@ -87,7 +106,9 @@ def extract(resp: dict):
                     found[label] = num(v)
             if lk in SPOT_KEYS and num(v) and spot is None:
                 spot = num(v)
-    return found, spot
+            if lk in TIME_KEYS and ts is None:
+                ts = parse_time(v)
+    return found, spot, ts
 
 
 def fetch(symbol: str, key: str):
@@ -101,18 +122,39 @@ def fetch(symbol: str, key: str):
             if e.code == 429:
                 raise RuntimeError("FlashAlpha daily request limit reached; levels stay as they are")
             continue
-        levels, spot = extract(resp)
+        levels, spot, ts = extract(resp)
         if levels:
-            return levels, spot
+            return levels, spot, ts
     raise RuntimeError(f"FlashAlpha returned no levels for {symbol}")
 
 
 def es_price(bridge: str):
+    """The futures price now, or None when it is not live (no feed trade for 2 minutes, feed off)."""
     try:
         st = http_json(bridge.rstrip("/") + "/state", timeout=5)
-        return num(st.get("last_price"))
     except Exception:  # noqa: BLE001
         return None
+    f = st.get("feed")
+    if isinstance(f, dict) and (not f.get("live") or (f.get("seconds_since_trade") is not None and float(f["seconds_since_trade"]) > 120)):
+        return None
+    return num(st.get("last_price"))
+
+
+def es_price_at(bridge: str, t_utc):
+    """The futures price at a past moment: the close of the bridge's candle that contains it (None if not on the bridge)."""
+    if t_utc is None or NY is None:
+        return None
+    ex = t_utc.astimezone(NY).replace(tzinfo=None)
+    try:
+        cards = http_json(bridge.rstrip("/") + "/candles?after=-1&limit=300", timeout=5).get("candles") or []
+    except Exception:  # noqa: BLE001
+        return None
+    times = [dt.datetime.fromisoformat(str(c["time"])[:19]) for c in cards]
+    for k, c in enumerate(cards):
+        nxt = times[k + 1] if k + 1 < len(times) else times[k] + (times[k] - times[k - 1] if k else dt.timedelta(minutes=5))
+        if times[k] <= ex < nxt:
+            return num((c.get("bar") or {}).get("close"))
+    return None
 
 
 # options underlyings per futures family: levels are only ever converted within the same index
@@ -144,22 +186,40 @@ def pick_symbol(symbol: str, bridge: str) -> str:
     return symbol
 
 
-def to_es(levels: dict, spot, es, symbol: str):
+def to_es(levels: dict, spot, es, symbol: str, when: str = ""):
     if symbol.upper().startswith(("ES", "NQ")):
         return {k: round(v * 4) / 4 for k, v in levels.items()}, "FlashAlpha " + symbol
     if not (spot and es):
-        raise RuntimeError("cannot convert index levels to ES yet (no ES price from the bridge, or no index price from FlashAlpha)")
+        raise RuntimeError("cannot convert index levels to futures prices yet (no live futures price from the bridge, or no index price from FlashAlpha)")
     ratio = es / spot
+    if symbol.upper().startswith(("NDX", "SPX")) and not (BASIS[0] <= ratio - 1 <= BASIS[1]):
+        raise RuntimeError(f"{symbol} {spot:g} against futures {es:g} is a {100 * (ratio - 1):+.2f} % premium, outside what carry explains "
+                           f"({100 * BASIS[0]:+.1f} % .. {100 * BASIS[1]:+.1f} %): FlashAlpha's index price looks stale, levels not posted")
     return ({k: round(v * ratio * 4) / 4 for k, v in levels.items()},
-            f"FlashAlpha {symbol} x {ratio:.4f} (futures {es:g} / {symbol} {spot:g})")
+            f"FlashAlpha {symbol} x {ratio:.4f} (futures {es:g} / {symbol} {spot:g}{' at ' + when if when else ''})")
+
+
+def pair_futures(bridge: str, ts):
+    """The futures price taken at the same moment as FlashAlpha's index price: (price or None, note)."""
+    if ts is None:
+        return es_price(bridge), ""
+    age = (dt.datetime.now(dt.timezone.utc) - ts).total_seconds()
+    when = ts.astimezone(NY).strftime("%H:%M") + " NY" if NY else ts.strftime("%H:%M UTC")
+    if age <= FRESH_S:
+        return es_price(bridge), when
+    at = es_price_at(bridge, ts)
+    if at is None:
+        raise RuntimeError(f"FlashAlpha's index price is from {when} ({age / 60:.0f} min ago) and the futures candle of that time is not "
+                           "on the bridge: cannot pair them, levels not posted")
+    return at, when + " (futures candle then)"
 
 
 def once(a, key: str, post: bool) -> bool:
     a.symbol = pick_symbol(a.symbol, a.bridge)
-    levels, spot = fetch(a.symbol, key)
-    es = es_price(a.bridge)
+    levels, spot, ts = fetch(a.symbol, key)
     try:
-        conv, source = to_es(levels, spot, es, a.symbol)
+        es, when = pair_futures(a.bridge, ts)
+        conv, source = to_es(levels, spot, es, a.symbol, when)
     except RuntimeError:
         if post:
             raise

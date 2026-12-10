@@ -80,6 +80,7 @@ namespace FabioOrderflow.Core
         public List<Check> Checks = new List<Check>();
         public decimal Entry, Stop, Target, Rr;
         public bool Closed;                   // false while the confirming bar is still forming
+        public string TicketId = "";          // the bridge ticket Laya decides (live set-ups only)
 
         public bool AllRequiredMet { get { return Checks.All(c => !c.Required || c.State == CheckState.Met); } }
         public int Score { get { return Checks.Count(c => c.State == CheckState.Met); } }

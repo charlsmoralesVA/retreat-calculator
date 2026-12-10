@@ -3,6 +3,14 @@ using System.Collections.Generic;
 
 namespace FabioOrderflow.Core
 {
+    /// <summary>A big trade: one aggressor order (its prints added up), at the average price of its fills.</summary>
+    public sealed class BigPrint
+    {
+        public DateTime Time;
+        public decimal Price, Volume;
+        public Side Side;
+    }
+
     /// <summary>One executed trade. Aggressor: Long = buyer lifted the offer, Short = seller hit the bid, None = unknown.</summary>
     public sealed class Tick
     {
@@ -22,8 +30,11 @@ namespace FabioOrderflow.Core
     /// This is what lets the engine run on real data outside ATAS.
     ///  * Unknown aggressor: tick rule (up-tick = buy, down-tick = sell, unchanged = previous side); if still unknown the
     ///    volume is split evenly (delta-neutral).
-    ///  * Big trades: a single record at or above the filter (SKILL.md: ~60-75 contracts on the 5-minute chart, no more than
-    ///    ~3 per candle, otherwise the filter scales up). Feeds that split one order into many fills will under-count.
+    ///  * Big trades: one aggressor order at or above the filter (SKILL.md: ~60-75 contracts on the 5-minute chart, no more
+    ///    than ~3 per candle, otherwise the filter scales up). An order that sweeps the book prints once per price level, so
+    ///    the prints with the same time stamp and the same (feed-given) aggressor, at prices moving the aggressor's way, are
+    ///    added up first, like ATAS's cumulative trades. Exact with exchange time stamps (Databento: all fills of one order
+    ///    share the match time); with IB it is the prints that arrive together. Prints without a feed aggressor stay alone.
     ///  * Bars only exist for windows that contain trades.
     /// </summary>
     public sealed class TickAggregator
@@ -40,6 +51,12 @@ namespace FabioOrderflow.Core
         private decimal _lastPrice;
         private bool _hasLast;
         private Side _lastSide = Side.None;
+        // the aggressor order being added up (cumulative trade)
+        private bool _cumOpen;
+        private Side _cumSide;
+        private DateTime _cumTime;
+        private decimal _cumLast, _cumVol, _cumPv;
+        private readonly List<BigPrint> _bigOut = new List<BigPrint>();
 
         public TickAggregator(FabioParams p, int barMinutes)
         {
@@ -71,12 +88,35 @@ namespace FabioOrderflow.Core
             var levels = new PriceLevelVol[_lv.Count];
             int i = 0;
             foreach (var kv in _lv) levels[i++] = new PriceLevelVol(kv.Key, kv.Value[0], kv.Value[1]);
+            int pb = _cumOpen && Big.IsBig(_cumVol) && _cumSide == Side.Long ? 1 : 0, ps = _cumOpen && Big.IsBig(_cumVol) && _cumSide == Side.Short ? 1 : 0;
             return new AggBar
             {
-                Bar = new Bar { Time = _start, Open = _o, High = _h, Low = _l, Close = _c, Volume = _vol, Delta = _delta, BigBuys = _bigBuy, BigSells = _bigSell },
+                Bar = new Bar { Time = _start, Open = _o, High = _h, Low = _l, Close = _c, Volume = _vol, Delta = _delta, BigBuys = _bigBuy + pb, BigSells = _bigSell + ps },
                 Levels = levels
             };
         }
+
+        /// <summary>The big trades completed since the last call (live feeds: the chart's bubbles), oldest first.</summary>
+        public List<BigPrint> TakeBigTrades()
+        {
+            var r = new List<BigPrint>(_bigOut);
+            _bigOut.Clear();
+            return r;
+        }
+
+        /// <summary>Ends the order being added up (live feeds call it when no print came for a moment, so its bubble shows
+        /// without waiting for the next trade).</summary>
+        public void SealPending()
+        {
+            if (!_cumOpen) return;
+            _cumOpen = false;
+            if (_cumSide == Side.None || !Big.IsBig(_cumVol)) return;
+            if (_cumSide == Side.Long) _bigBuy++; else _bigSell++;
+            _bigOut.Add(new BigPrint { Time = _cumTime, Price = Round(_cumPv / _cumVol), Volume = _cumVol, Side = _cumSide });
+            if (_bigOut.Count > 1000) _bigOut.RemoveAt(0);
+        }
+
+        public bool HasPending { get { return _cumOpen; } }
 
         public bool IsOpen { get { return _open; } }
         public DateTime OpenWindow { get { return _start; } }
@@ -120,15 +160,20 @@ namespace FabioOrderflow.Core
             else { lv[0] += t.Volume / 2; lv[1] += t.Volume / 2; }
             _vol += t.Volume;
 
-            if (Big.IsBig(t.Volume))
+            bool sweep = _cumOpen && _p.SweepTicks > 0 && t.Aggressor != Side.None && t.Aggressor == _cumSide && t.Time == _cumTime
+                         && (side == Side.Long ? px >= _cumLast : px <= _cumLast) && Math.Abs(px - _cumLast) <= _p.SweepTicks * _p.TickSize;
+            if (sweep) { _cumVol += t.Volume; _cumPv += px * t.Volume; _cumLast = px; }
+            else
             {
-                if (side == Side.Long) _bigBuy++;
-                else if (side == Side.Short) _bigSell++;
+                SealPending();
+                _cumOpen = true; _cumSide = side; _cumTime = t.Time; _cumLast = px; _cumVol = t.Volume; _cumPv = px * t.Volume;
+                if (t.Aggressor == Side.None || _p.SweepTicks <= 0) SealPending();          // no feed aggressor: the print stays alone
             }
         }
 
         private AggBar CloseBar()
         {
+            SealPending();                                                              // an order belongs to the candle it printed in
             var levels = new PriceLevelVol[_lv.Count];
             int i = 0;
             foreach (var kv in _lv) levels[i++] = new PriceLevelVol(kv.Key, kv.Value[0], kv.Value[1]);

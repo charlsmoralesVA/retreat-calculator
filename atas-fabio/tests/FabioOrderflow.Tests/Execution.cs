@@ -66,6 +66,40 @@ namespace FabioOrderflow.Tests
             for (int i = 0; i < 4; i++) agg4.Add(tk(i, 100m, 80, Side.Long));
             agg4.Flush();
             T.Eq(75, agg4.Big.Threshold, "4 big prints in a candle: filter scales up (stated rule)");
+
+            // cumulative trades: one aggressor order sweeping the book prints once per price level (same time stamp)
+            var agg5 = new TickAggregator(p, 5);
+            Func<int, int, decimal, decimal, Side, Tick> tms = (sec, ms, px, vol, s) => new Tick { Time = t0.AddSeconds(sec).AddMilliseconds(ms), Price = px, Volume = vol, Aggressor = s };
+            agg5.Add(tms(10, 5, 100m, 20, Side.Long)); agg5.Add(tms(10, 5, 100.25m, 15, Side.Long)); agg5.Add(tms(10, 5, 100.5m, 15, Side.Long)); agg5.Add(tms(10, 5, 100.5m, 10, Side.Long));
+            T.Eq(0, agg5.TakeBigTrades().Count, "a sweep is still open until a print that is not part of it");
+            T.Eq(1, agg5.Current().Bar.BigBuys, "the forming candle already counts the open sweep of 60");
+            agg5.Add(tms(10, 9, 100.5m, 2, Side.Long));                                                     // a later print: the sweep is done
+            var bp = agg5.TakeBigTrades();
+            T.Eq(1, bp.Count, "a 60-lot order sweeping 3 prices in 4 prints = one big trade (ATAS cumulative trades)");
+            T.Eq(60m, bp[0].Volume, "its size is the whole order");
+            T.Eq(100.25m, bp[0].Price, "at the average price of its fills, on the tick grid");
+            T.Expect(bp[0].Side == Side.Long, "bought at the offer");
+            agg5.Add(tms(20, 0, 100m, 30, Side.Short)); agg5.Add(tms(20, 0, 100m, 30, Side.Long));             // same instant, opposite sides
+            agg5.Add(tms(21, 0, 100m, 30, Side.Long)); agg5.Add(tms(21, 0, 99.75m, 30, Side.Long));            // a buy at a lower price: another order
+            agg5.Add(tms(22, 0, 100m, 30, Side.Long)); agg5.Add(tms(22, 1, 100.25m, 30, Side.Long));           // another instant
+            agg5.Add(tms(23, 0, 100m, 30, Side.None)); agg5.Add(tms(23, 0, 100.25m, 30, Side.None));           // no aggressor from the feed
+            agg5.Add(tms(24, 0, 100m, 30, Side.Long)); agg5.Add(tms(24, 0, 103m, 30, Side.Long));              // 12 ticks apart: not one sweep
+            agg5.SealPending();
+            T.Eq(0, agg5.TakeBigTrades().Count, "opposite sides, a lower buy, another instant, no aggressor, a 12-tick jump: never one order");
+            var bar5 = agg5.Flush()[0].Bar;
+            T.Eq(1, bar5.BigBuys, "the candle counts the sweep once");
+            T.Eq(0, bar5.BigSells, "and no big sell");
+            var agg6 = new TickAggregator(p, 5);
+            agg6.Add(tms(299, 0, 100m, 40, Side.Short)); agg6.Add(tms(299, 0, 99.75m, 25, Side.Short));
+            var closed6 = agg6.Add(tms(300, 0, 99.75m, 1, Side.Short));
+            T.Eq(1, closed6.Count, "the next window's print closes the candle");
+            T.Eq(1, closed6[0].Bar.BigSells, "a sweep at the end of a candle counts in that candle");
+            var bp6 = agg6.TakeBigTrades();
+            T.Expect(bp6.Count == 1 && bp6[0].Volume == 65m && bp6[0].Time == t0.AddSeconds(299), "and is stamped at its own time");
+            var pOff = Program.P(); pOff.SweepTicks = 0;
+            var agg7 = new TickAggregator(pOff, 5);
+            agg7.Add(tms(10, 5, 100m, 30, Side.Long)); agg7.Add(tms(10, 5, 100.25m, 30, Side.Long));
+            T.Eq(0, agg7.Flush()[0].Bar.BigBuys, "SweepTicks = 0: every print alone (the old per-print rule)");
         }
 
         static void TestCsv()

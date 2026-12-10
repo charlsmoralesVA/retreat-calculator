@@ -6,7 +6,7 @@
 > **No ATAS: live CME data from Interactive Brokers (about $12–22 a month): [`IB_GUIDE.md`](IB_GUIDE.md), or from Databento (about $199): [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md). Gamma from FlashAlpha.**
 > **Dashboard:** `./start-laya.sh` -> http://localhost:8770 (Laya on every candle, plan, market map, set-ups, Ask Laya, backtests).
 >
-> **The chart** (top of the dashboard) works like TradingView / Tradovate: the forming candle moves 4 times a second, drag to
+> **The chart** (top of the dashboard) works like TradingView / Tradovate: the forming candle moves 10 times a second, drag to
 > scroll, wheel or + / − to zoom, drag the price scale to stretch it, double-click to come back to now. Each tool switches on
 > and off from its button (all on by default, remembered):
 > - **Heatmap**: resting bids (blue) and offers (gold) behind the candles, one column per second; brighter means more size.
@@ -25,7 +25,7 @@
 > - **Volume · Δ**: each candle's volume (grey) and delta (colour); **CVD**: the session's cumulative delta. **Signals**: Laya's alerts ▲▼ and the engine's set-ups ◆.
 >
 > The heatmap, bubbles and the forming candle need the live feed (IB or Databento). In practice and example mode, the chart shows the closed candles with their footprints and every level.
-> Every level of the forming candle (VWAP, bands, developing value, CVD, delta levels) comes from the engine 4 times a second.
+> Every level of the forming candle (VWAP, bands, developing value, CVD, delta levels) comes from the engine 10 times a second.
 >
 > **Accuracy check**: `python3 laya/verify_chart.py` (or **Chart accuracy** on the QA page) recomputes every tool from the raw
 > data, separately from the engine's code, and compares: candles = their footprint, imbalances, VWAP and σ, developing

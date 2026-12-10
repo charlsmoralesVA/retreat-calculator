@@ -396,6 +396,15 @@ namespace FabioOrderflow.Tests
 
                 var card = all.First(c => c.Seq == sc.Confirm);
                 T.Expect(card.EngineSignal, "the confirming candle is flagged as an engine set-up");
+                T.Expect(card.Signals != null && card.Signals.Count == 1 && card.Signals[0].Side == Side.Long
+                         && card.Signals[0].Stop < card.Signals[0].Entry && card.Signals[0].Target > card.Signals[0].Entry,
+                         "the confirming card carries the engine's set-up: a long, its stop below the entry and its target above");
+                var sig0 = card.Signals[0];
+                T.Expect(all.Count(c => c.Signals != null && c.Signals.Contains(sig0)) == 1, "the set-up is on one card only");
+                T.Expect(s.Bridge.Tickets("all", DateTime.UtcNow).Any(x => x.Id == sig0.TicketId && x.Setup == sig0),
+                         "the card's set-up names its ticket, so the chart can show Laya's decision on it");
+                var cj = Json.Write(card.ToJson());
+                T.Expect(cj.Contains("\"engine_setups\"") && cj.Contains("\"ticket\":\"" + sig0.TicketId + "\""), "the set-up and its ticket are in the card Laya reads");
                 T.Eq("Bullish", card.Bias, "card carries the bias");
                 T.Expect(card.NearestZone.Contains("VAL") && card.NearestZoneSide == "Long", "card names the nearest zone and its trade side");
                 T.Expect(card.DeltaVsAvg > 1m && card.ClosePosition > 0.7m, "card shows strong positive delta and a close near the high");

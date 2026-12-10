@@ -49,6 +49,7 @@ namespace FabioOrderflow.Core
         public decimal LondonHigh, LondonLow;
         public bool HasLondon;
         public decimal Vwap, VwapSd, SessionCvd;
+        public int SessionCvdMissing;      // candles of the session without order flow (1-minute history): their delta is not in SessionCvd
         public List<VolumeNode> PriorNodes = new List<VolumeNode>();
         public List<VolumeNode> DevelopingNodes = new List<VolumeNode>();
         public List<SessionValue> ValueHistory = new List<SessionValue>();
@@ -73,6 +74,7 @@ namespace FabioOrderflow.Core
                     { "upper_2sd", R(Vwap + 2 * VwapSd) }, { "lower_2sd", R(Vwap - 2 * VwapSd) }
                 };
             d["session_cumulative_delta"] = R(SessionCvd);
+            if (SessionCvdMissing > 0) d["session_cvd_note"] = CvdNote(SessionCvdMissing);
             d["volume_nodes_prior_session"] = Nodes(PriorNodes);
             d["volume_nodes_today"] = Nodes(DevelopingNodes);
             d["delta_levels_today"] = DeltaLevels.Select(z => (object)new Dictionary<string, object> { { "price", z.Price }, { "trade_side", z.Candidate.ToString() } }).ToList();
@@ -92,6 +94,13 @@ namespace FabioOrderflow.Core
             d["overnight"] = Overnight.ToJson();
             d["london"] = HasLondon ? new Dictionary<string, object> { { "high", LondonHigh }, { "low", LondonLow } } : null;
             return d;
+        }
+
+        /// <summary>Why the session CVD is partial: candles rebuilt from 1-minute history have no delta (a restart mid-session).</summary>
+        public static string CvdNote(int missing)
+        {
+            return string.Format("partial: {0} candle(s) of this session have no order flow (rebuilt from 1-minute history after a restart), "
+                + "their delta is not in the session CVD; read the CVD's change since then, not its level", missing);
         }
 
         private static List<object> Nodes(List<VolumeNode> n)

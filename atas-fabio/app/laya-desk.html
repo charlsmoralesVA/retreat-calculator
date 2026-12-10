@@ -398,9 +398,15 @@ button:disabled { opacity: .5; cursor: default }
     });
   }
 
+  /** Poll now (a candle just closed: its card, set-up and Laya's verdict follow), or right after the poll in flight. */
+  function kickPoll() {
+    if (S.mode !== "live") return;
+    if (S.polling) { S.pollAgain = true; return; }
+    clearTimeout(S.pollTimer); poll();
+  }
   function poll() {
     if (S.polling || S.mode !== "live") return;
-    S.polling = true;
+    S.polling = true; S.pollAgain = false;
     Promise.all([curl("/state"), curl("/candles?after=-1&limit=" + (CH.loaded ? 40 : 300)), curl("/setups?status=all&limit=12"), curl("/plan")])
       .then(function (res) {
         S.state = res[0]; chartMerge(res[1].candles, res[1].last_seq); CH.loaded = true; S.candles = (res[1].candles || []).slice(-40); S.setups = res[2].setups || []; S.plan = res[3].plan || null;
@@ -415,7 +421,7 @@ button:disabled { opacity: .5; cursor: default }
         $("tapeMeta").textContent = "Start ATAS with the Fabio Orderflow Strategy on a chart (bridge " + (S.local ? S.local.bridge : "on port " + cfg().port) + ").";
         updateTray();
       })
-      .then(function () { S.polling = false; setTimeout(poll, pollDelay()); });
+      .then(function () { S.polling = false; clearTimeout(S.pollTimer); S.pollTimer = setTimeout(poll, S.pollAgain ? 0 : pollDelay()); });
   }
 
   // Laya's verdict lands about 1 s after a candle closes, her full read about 3-5 s after: refresh fast around
@@ -883,16 +889,25 @@ button:disabled { opacity: .5; cursor: default }
   }
 
   // ------------------------------------------------------------------ live: forming candle, footprint, heatmap (fabio-live's GET /live)
-  // Polled 4 times a second; only exists with the live feeds (IB or Databento), not with ATAS or the example data.
+  // Only exists with the live feeds (IB or Databento), not with ATAS or the example data.
+  // fabio-live builds a snapshot every 100 ms; with ?v=<last seen>&wait= it answers as soon as the next one is built
+  // (long-poll), so trades reach the chart within about 0.1 s. Bridges without it (ATAS) are polled every 250 ms.
   function pollLive() {
     if (S.mode !== "live" || S.livePolling) return;
     S.livePolling = true;
-    var after = S.heat.length ? S.heat[S.heat.length - 1].t : 0;
-    curl("/live?after=" + after).then(function (d) {
+    var after = S.heat.length ? S.heat[S.heat.length - 1].t : 0, lv = S.live && S.live.v, fresh = false;
+    curl("/live?after=" + after + "&bafter=" + (S.bigSeq || 0) + (lv != null && S.liveOn ? "&v=" + lv + "&wait=1500" : "")).then(function (d) {
       if (!d || d.t == null) throw new Error("no live endpoint");
-      S.live = d; S.liveOn = true; S.liveTry = 0;
+      var prevF = S.live && S.live.forming && S.live.forming.time;
+      fresh = d.v != null && d.v !== lv;
+      S.live = d; S.liveOn = true; S.liveTry = 0; S.liveAt = Date.now();
+      if (prevF && d.forming && d.forming.time !== prevF) kickPoll();          // a candle closed: fetch its card now
       if (d.heat && d.heat.length) { S.heat = S.heat.concat(d.heat); if (S.heat.length > 2800) S.heat = S.heat.slice(-2800); }
-      if (d.big_trades && d.big_trades.length) { S.bigs = (S.bigs || []).concat(d.big_trades).slice(-400); }
+      if (d.big_seq != null && d.big_seq < (S.bigSeq || 0)) { S.bigs = []; S.bigSeq = 0; }   // fabio-live restarted: its count starts over
+      if (d.big_trades && d.big_trades.length) {
+        S.bigs = (S.bigs || []).concat(d.big_trades).slice(-400);
+        var lb = d.big_trades[d.big_trades.length - 1]; if (lb.length > 4) S.bigSeq = lb[4];
+      }
       if (!S.liveShown) { S.liveShown = true; $("livePanel").hidden = false; $("fpLive").hidden = false; if (!S.fpTouched) S.fpLive = true; }
       renderLive();
     }).catch(function () {
@@ -900,7 +915,7 @@ button:disabled { opacity: .5; cursor: default }
       if (S.liveOn && S.liveTry > 8) { S.liveOn = false; }
     }).then(function () {
       S.livePolling = false;
-      setTimeout(pollLive, S.liveOn || S.liveTry < 3 ? 250 : 15000);   // ATAS / no live feed: look again every 15 s
+      setTimeout(pollLive, fresh ? 0 : S.liveOn || S.liveTry < 3 ? (S.live && S.live.v != null ? 100 : 250) : 15000);   // ATAS / no live feed: every 15 s
     });
   }
 
@@ -929,7 +944,7 @@ button:disabled { opacity: .5; cursor: default }
     if (!f || !f.rows) return;
     var tick = S.live.tick || 0.25, rows = f.rows, bid = {}, ask = {}, poc = null, best = -1;
     rows.forEach(function (r) { var k = Number(r[0]).toFixed(2); bid[k] = r[1]; ask[k] = r[2]; if (r[1] + r[2] > best) { best = r[1] + r[2]; poc = r[0]; } });
-    $("fpFor").textContent = "bid × ask per price, live " + hhmm(f.time) + " candle (updates 4× a second)";
+    $("fpFor").textContent = "bid × ask per price, live " + hhmm(f.time) + " candle (updates 10× a second)";
     box.textContent = "";
     var t = el("table"), hd = el("tr");
     ["Bid (sells)", "Price", "Ask (buys)", "Δ"].forEach(function (h) { hd.appendChild(el("td", "px", h)); });
@@ -1013,7 +1028,7 @@ button:disabled { opacity: .5; cursor: default }
   }
 
   // ------------------------------------------------------------------ the chart: real-time candles with Fabio's tools (canvas)
-  // Index-based x axis like TradingView: one slot per candle, the forming candle (GET /live, 4x a second) at the right.
+  // Index-based x axis like TradingView: one slot per candle, the forming candle (GET /live, 10x a second) at the right.
   // Heatmap columns (1 s) and big trades are placed inside their candle by time. Prices autoscale to the visible candles.
   var CH = { bars: {}, list: [], loaded: false, slot: 10, shift: 0, yZoom: 1, hover: null, drag: null, queued: false, off: null, tick: 0.25,
              ly: { heat: true, bubbles: true, fp: true, abs: true, profile: true, value: true, vwap: true, ib: true, delta: true, gamma: true, ema: true, vol: true, cvd: true, sig: true } };
@@ -1024,12 +1039,11 @@ button:disabled { opacity: .5; cursor: default }
   /** Diagonal imbalances exactly as the engine computes them (CandleCard.LadderJson): rows [price, bid, ask, ...]. */
   function imbalances(rows, tick, ratio) {
     ratio = ratio || 3;
-    var bid = {}, ask = {}, bi = [], si = [];
-    rows.forEach(function (r) { bid[Number(r[0]).toFixed(2)] = r[1]; ask[Number(r[0]).toFixed(2)] = r[2]; });
-    rows.forEach(function (r) {
-      var below = bid[(r[0] - tick).toFixed(2)], above = ask[(r[0] + tick).toFixed(2)];
-      if (below != null && r[2] > 0 && r[2] >= ratio * Math.max(below, 1)) bi.push(r[0]);
-      if (r[1] > 0 && r[1] >= ratio * Math.max(above || 0, 1)) si.push(r[0]);
+    var bid = {}, ask = {}, bi = [], si = [], hiP = -Infinity, loP = Infinity;
+    rows.forEach(function (r) { bid[Number(r[0]).toFixed(2)] = r[1]; ask[Number(r[0]).toFixed(2)] = r[2]; hiP = Math.max(hiP, r[0]); loP = Math.min(loP, r[0]); });
+    rows.forEach(function (r) {                       // a price inside the candle with no trade = 0; below the low / above the high: not compared
+      if (r[0] - tick >= loP - tick / 10) { var below = bid[(r[0] - tick).toFixed(2)] || 0; if (r[2] > 0 && r[2] >= ratio * Math.max(below, 1)) bi.push(r[0]); }
+      if (r[0] + tick <= hiP + tick / 10) { var above = ask[(r[0] + tick).toFixed(2)] || 0; if (r[1] > 0 && r[1] >= ratio * Math.max(above, 1)) si.push(r[0]); }
     });
     var stacked = function (ps) {
       ps = ps.slice().sort(function (a, b) { return a - b; }); var out = [], st = 0;
@@ -1041,7 +1055,7 @@ button:disabled { opacity: .5; cursor: default }
     };
     return { bi: bi, si: si, sbi: stacked(bi), ssi: stacked(si) };
   }
-  /** The engine's market map: from /live (every 250 ms, includes the forming candle) when live, else from /state. */
+  /** The engine's market map: from /live (every 100 ms, includes the forming candle) when live, else from /state. */
   function liveMap() { return (S.liveOn && S.live && S.live.market_map) || (S.state && S.state.market_map) || {}; }
 
   function chartReset() { CH.bars = {}; CH.list = []; CH.loaded = false; CH.shift = 0; }
@@ -1065,19 +1079,20 @@ button:disabled { opacity: .5; cursor: default }
   /** Closed candles plus the forming one: {time, o, h, l, c, v, d, rows, ladder, card, forming}. */
   function chartBars() {
     var out = CH.list.map(function (c) {
-      var b = c.bar, L = c.footprint_ladder;
+      var b = c.bar, L = c.footprint_ladder, cx = c.context || {};
       return { seq: c.seq, time: c.time, session: c.session, o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume, d: c.order_flow ? null : b.delta, card: c,
                rows: L && L.rows_high_to_low, tpr: (L && L.ticks_per_row) || 1, bi: (L && L.buy_imbalances) || [], si: (L && L.sell_imbalances) || [],
                sbi: (L && L.stacked_buy_imbalances) || [], ssi: (L && L.stacked_sell_imbalances) || [], abs: c.absorption || [],
-               cvd: c.context && c.context.session_cumulative_delta, vwap: c.context && c.context.vwap, sd: c.context && c.context.vwap_sd };
+               bigs: c.big_trades || null, bb: b.big_buys, bs: b.big_sells,
+               cvd: c.order_flow ? null : cx.session_cumulative_delta, cvdNote: cx.session_cvd_note || "", vwap: cx.vwap, sd: cx.vwap_sd };   // no order flow: no CVD point
     });
     var f = S.live && S.live.forming, last = out[out.length - 1];
     if (f && (!last || String(f.time) > String(last.time))) {
-      var mm = liveMap(), vw = mm.vwap || {};
+      var mm = liveMap(), vw = mm.vwap || {}, eth = S.live.rth === false;               // overnight: not part of the cash session's VWAP, CVD, profile, EMAs
       var rows = (f.rows || []).map(function (r) { return [r[0], r[1], r[2], r[2] - r[1]]; }), im = imbalances(rows, S.live.tick || CH.tick);
-      out.push({ seq: "live", time: f.time, session: last && last.session, o: f.open, h: f.high, l: f.low, c: f.close, v: f.volume, d: f.delta,
-                 rows: rows, tpr: 1, bi: im.bi, si: im.si, sbi: im.sbi, ssi: im.ssi, abs: [], forming: true, closesIn: f.closes_in_s,
-                 cvd: mm.session_cumulative_delta, vwap: vw.vwap, sd: vw.sd });
+      out.push({ seq: "live", time: f.time, session: "session" in f ? f.session : (last && last.session), eth: eth, o: f.open, h: f.high, l: f.low, c: f.close, v: f.volume, d: f.delta,
+                 rows: rows, tpr: 1, bi: im.bi, si: im.si, sbi: im.sbi, ssi: im.ssi, abs: [], forming: true, closesIn: f.closes_in_s, bb: f.big_buys, bs: f.big_sells,
+                 cvd: eth ? null : mm.session_cumulative_delta, cvdNote: eth ? "" : (mm.session_cvd_note || ""), vwap: eth ? null : vw.vwap, sd: eth ? null : vw.sd });
     }
     return out;
   }
@@ -1104,7 +1119,8 @@ button:disabled { opacity: .5; cursor: default }
     (mm.volume_nodes_today || []).forEach(function (nd) { add("value", nd.price, "--muted", nd.kind || "node", [1, 4]); });
     add("value", c3.vah, "--muted", "3M VAH", [8, 3, 2, 3]); add("value", c3.poc, "--muted", "3M POC", [8, 3, 2, 3]); add("value", c3.val, "--muted", "3M VAL", [8, 3, 2, 3]);
     var ib = mm.initial_balance || {};
-    add("ib", ib.high, "--ink", "IBH", [6, 3]); add("ib", ib.low, "--ink", "IBL", [6, 3]);
+    var ibD = ib.complete === false ? "d" : "";                                             // still forming (the first hour): dIBH / dIBL
+    add("ib", ib.high, "--ink", ibD + "IBH", [6, 3]); add("ib", ib.low, "--ink", ibD + "IBL", [6, 3]);
     var on = mm.overnight || {}, ld = mm.london || {};
     add("ib", on.high, "--warn", "ONH", [5, 4]); add("ib", on.low, "--warn", "ONL", [5, 4]);
     add("ib", ld.high, "--warn", "LDN H", [1, 3]); add("ib", ld.low, "--warn", "LDN L", [1, 3]);
@@ -1123,7 +1139,7 @@ button:disabled { opacity: .5; cursor: default }
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     var g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     var C = {}; ["--buy", "--sell", "--ink", "--muted", "--line", "--panel", "--panel-2", "--accent", "--watch", "--warn", "--gamma", "--ema1", "--ema2"].forEach(function (k) { C[k] = cssVar(k); });
-    var mono = cssVar("--f-mono"), bars = chartBars(), n = bars.length;
+    var t0draw = performance.now(), mono = cssVar("--f-mono"), bars = chartBars(), n = bars.length;
     cv.dataset.candles = String(n); cv.dataset.forming = String(!!(n && bars[n - 1].forming)); cv.dataset.heat = "0"; cv.dataset.bubbles = "0"; cv.dataset.footprint = "0";
     if (!n) { g.fillStyle = C["--muted"]; g.font = "12px " + mono; g.fillText("Waiting for the first candle ...", 12, 22); return; }
     var AX = 100, TB = 20, TOP = 26, volH = CH.ly.vol ? Math.max(50, Math.round((H - TB) * 0.17)) : 0;
@@ -1219,8 +1235,10 @@ button:disabled { opacity: .5; cursor: default }
     }
     var e9 = null, e21 = null;
     if (CH.ly.ema) {
-      var closes = bars.map(function (b) { return b.c; }); e9 = ema(closes, 9); e21 = ema(closes, 21);
-      line(function (j) { return j >= 27 ? e9[j] : null; }, C["--ema1"], 1.5); line(function (j) { return j >= 63 ? e21[j] : null; }, C["--ema2"], 1.5);
+      var eIdx = [], eCl = []; bars.forEach(function (b, j) { if (!b.eth) { eIdx.push(j); eCl.push(b.c); } });
+      var a9 = ema(eCl, 9), a21 = ema(eCl, 21); e9 = bars.map(function () { return null; }); e21 = e9.slice();
+      eIdx.forEach(function (j, k) { if (k >= 27) e9[j] = a9[k]; if (k >= 63) e21[j] = a21[k]; });   // 3x the length to settle
+      line(function (j) { return e9[j]; }, C["--ema1"], 1.5); line(function (j) { return e21[j]; }, C["--ema2"], 1.5);
     }
 
     // 4. candles, or the footprint when zoomed in
@@ -1289,18 +1307,23 @@ button:disabled { opacity: .5; cursor: default }
     // 4d. today's volume profile (sum of the session's footprints) against the right edge, with the engine's value area
     cv.dataset.profile = "0";
     if (CH.ly.profile) {
-      var sess = bars[n - 1].session, prof = {}, bucket = CH.tick;
-      bars.forEach(function (b) { if (b.session === sess && b.rows && b.tpr > 1) bucket = Math.max(bucket, b.tpr * CH.tick); });
+      var ethNow = !!bars[n - 1].eth, sess = bars[n - 1].session, prof = {}, bucket = CH.tick;
+      if (ethNow) for (var q = n - 1; q >= 0; q--) if (!bars[q].eth && bars[q].session) { sess = bars[q].session; break; }
+      bars.forEach(function (b) { if (!b.eth && b.session === sess && b.rows && b.tpr > 1) bucket = Math.max(bucket, b.tpr * CH.tick); });
       var key = function (px) { return Math.floor(px / bucket + 1e-6) * bucket; };
       bars.forEach(function (b) {
-        if (b.session !== sess || !b.rows) return;
+        if (b.eth || b.session !== sess || !b.rows) return;
         b.rows.forEach(function (r) { var k = key(r[0] - (b.tpr - 1) * CH.tick).toFixed(2); prof[k] = (prof[k] || 0) + r[1] + r[2]; });
       });
-      var engProf = S.liveOn && S.live && S.live.profile;                           // live: the engine's own profile, tick by tick
+      var engProf = !ethNow && S.liveOn && S.live && S.live.profile;               // live: the engine's own profile, tick by tick
       if (engProf && engProf.length) { prof = {}; bucket = CH.tick; engProf.forEach(function (r) { prof[Number(r[0]).toFixed(2)] = r[1]; }); }
       var pk = Object.keys(prof), pmax = 0; pk.forEach(function (k) { pmax = Math.max(pmax, prof[k]); });
+      var prS = (S.state || {}).prior_session || {};
+      // overnight the profile is the cash session that just ended, coloured with its value area (the prior session's)
+      var dv2 = !ethNow ? (liveMap().developing_value || {}) : (!prS.session || prS.session === sess ? prS : {});
+      cv.dataset.profileSession = String(sess || ""); cv.dataset.profileValue = ethNow ? "prior" : "developing";
       if (pk.length && pmax > 0) {
-        var dv2 = liveMap().developing_value || {}, PW = Math.min(110, plotW * 0.16), bh2 = Math.max(1, bucket / CH.tick * pxTick - 1);
+        var PW = Math.min(110, plotW * 0.16), bh2 = Math.max(1, bucket / CH.tick * pxTick - 1);
         cv.dataset.profile = String(pk.length);
         pk.forEach(function (k) {
           var px = +k, w = PW * prof[k] / pmax, top2 = y(px + bucket - CH.tick / 2);
@@ -1314,10 +1337,18 @@ button:disabled { opacity: .5; cursor: default }
       }
     }
 
-    // 5. big-trade bubbles
-    if (CH.ly.bubbles && S.bigs && S.bigs.length && off != null) {
-      var vis = [], bmax = 1;
-      S.bigs.forEach(function (b) { var loc = locate(b[0]); if (loc && loc.i >= i0 && loc.i <= i1 && b[1] >= lo && b[1] <= hi) { vis.push([loc.x, b]); bmax = Math.max(bmax, b[2]); } });
+    // 5. big-trade bubbles: whole aggressor orders at or above the filter (Fabio: ~60 on NQ, scaled up above 3 a candle).
+    //    From the live list (placed by time inside the candle); candles it does not reach (a restart, more than 400 ago) use
+    //    their card's big trades, at the candle's centre. One source per candle, so nothing is drawn twice.
+    cv.dataset.bubblesFromCards = "0";
+    if (CH.ly.bubbles) {
+      var vis = [], bmax = 1, bigFrom = S.bigs && S.bigs.length && off != null ? S.bigs[0][0] - off : Infinity, fromCard = {};
+      for (i = i0; i <= i1; i++) if (!bars[i].forming && bars[i].bigs && starts[i] < bigFrom) fromCard[i] = true;
+      if (S.bigs && off != null) S.bigs.forEach(function (b) { var loc = locate(b[0]); if (loc && loc.i >= i0 && loc.i <= i1 && !fromCard[loc.i] && b[1] >= lo && b[1] <= hi) vis.push([loc.x, b]); });
+      Object.keys(fromCard).forEach(function (k) {
+        bars[k].bigs.forEach(function (t) { if (t[0] >= lo && t[0] <= hi) { vis.push([xc(+k), [null, t[0], t[1], t[2]]]); cv.dataset.bubblesFromCards = String(+cv.dataset.bubblesFromCards + 1); } });
+      });
+      vis.forEach(function (v) { bmax = Math.max(bmax, v[1][2]); });
       g.font = "600 10px " + mono; g.textAlign = "center"; g.textBaseline = "middle";
       cv.dataset.bubbles = String(vis.length);
       vis.forEach(function (v) {
@@ -1327,20 +1358,72 @@ button:disabled { opacity: .5; cursor: default }
         if (r >= 10) { g.fillStyle = C["--ink"]; g.fillText(String(Math.round(b[2])), v[0], y(b[1])); }
       });
       g.globalAlpha = 1; g.textAlign = "left"; g.textBaseline = "alphabetic";
+      var bmin = S.live && S.live.big_trade_min;
+      if (bmin) { g.font = "10px " + mono; g.fillStyle = C["--muted"]; g.fillText("bubbles: orders ≥ " + bmin + " contracts", 8, plotB - 6); }
+      cv.dataset.bigMin = String(bmin || "");
     }
 
-    // 6. Laya's alerts and the engine's set-ups
+    // 6. signals. The engine's set-ups: a solid triangle on the confirming candle (up for a long, under the low; down for
+    //    a short, over the high) with Laya's decision on its ticket (✓ approved, ✗ rejected, ⌛ expired, ? waiting) and its
+    //    entry, stop and target drawn to the right. Laya's own alerts: an outlined triangle (with her levels when she gives
+    //    them). Switched-off models whose rules were all met: a dashed circle (watch only, never traded).
+    var sigs = [], plans = [];
     if (CH.ly.sig) {
-      g.font = "12px " + mono; g.textAlign = "center";
+      var tickets = {}; (S.setups || []).forEach(function (t) { if (t && t.id) tickets[t.id] = t; });
+      var mark = { approved: "✓", taken: "✓", rejected: "✗", skipped: "✗", expired: "⌛", pending: "?" };
+      var tri = function (x0, yTip, up, sz, col, filled) {
+        var yb = yTip + (up ? 1 : -1) * sz * 1.6;
+        g.beginPath(); g.moveTo(x0, yTip); g.lineTo(x0 - sz, yb); g.lineTo(x0 + sz, yb); g.closePath();
+        if (filled) { g.fillStyle = col; g.fill(); }
+        g.strokeStyle = col; g.lineWidth = 1.5; g.stroke(); g.lineWidth = 1;
+        return yb;
+      };
+      var plan = function (x0, e, sl, tp) {
+        var x1 = Math.min(plotW - 2, x0 + Math.max(64, slot * 8));
+        [[e, "--ink", [4, 3], "entry"], [sl, "--sell", [2, 2], "stop"], [tp, "--buy", [2, 2], "target"]].forEach(function (k) {
+          if (!(k[0] > 0) || k[0] < lo || k[0] > hi) return;
+          g.strokeStyle = C[k[1]]; g.setLineDash(k[2]); g.lineWidth = 1.3; g.globalAlpha = 0.9;
+          g.beginPath(); g.moveTo(x0, Math.round(y(k[0])) + 0.5); g.lineTo(x1, Math.round(y(k[0])) + 0.5); g.stroke();
+          g.setLineDash([]); g.lineWidth = 1; g.globalAlpha = 1;
+          g.fillStyle = C[k[1]]; g.font = "9px " + mono; g.textAlign = "right"; g.textBaseline = "bottom"; g.fillText(k[3] + " " + fmt(k[0]), x1, y(k[0]) - 1);
+        });
+      };
       for (i = i0; i <= i1; i++) {
-        var cd = bars[i].card; if (!cd) continue;
-        var rv = cd.laya_review, xx = xc(i);
-        if (rv && /^alert_long/.test(rv.action)) { g.fillStyle = C["--buy"]; g.fillText("▲", xx, y(bars[i].l) + 15); }
-        if (rv && /^alert_short/.test(rv.action)) { g.fillStyle = C["--sell"]; g.fillText("▼", xx, y(bars[i].h) - 6); }
-        if (cd.engine_signal) { g.fillStyle = C["--accent"]; g.fillText("◆", xx, y(bars[i].h) - (rv && /short/.test(rv.action) ? 19 : 6)); }
+        var Bg = bars[i], cd = Bg.card; if (!cd) continue;
+        var xx = xc(i), sz = Math.max(3.5, Math.min(6, slot * 0.28)), below = y(Bg.l) + 5, above = y(Bg.h) - 5;
+        (cd.engine_setups || []).forEach(function (sg) {
+          var lng = sg.side === "Long", col = lng ? C["--buy"] : C["--sell"], tk = tickets[sg.ticket], stt = tk ? tk.status : "";
+          plans.push({ i: i, x: xx, k: "engine", e: sg.entry, s: sg.stop, t: sg.target });
+          var yb = tri(xx, lng ? below : above, lng, sz, col, true);
+          if (mark[stt]) { g.font = "700 11px " + mono; g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = stt === "rejected" || stt === "skipped" ? C["--sell"] : stt === "approved" || stt === "taken" ? C["--buy"] : C["--muted"];
+                           g.fillText(mark[stt], xx + sz + 3, (yb + (lng ? below : above)) / 2); }
+          if (lng) below = yb + 3; else above = yb - 3;
+          sigs.push(["engine", sg.side, sg.model, sg.entry, sg.stop, sg.target, stt, Bg.time]);
+        });
+        var rv = cd.laya_review;
+        if (rv && /^alert_(long|short)/.test(rv.action)) {
+          var lg = /long/.test(rv.action), colL = lg ? C["--buy"] : C["--sell"];
+          if (!(cd.engine_setups || []).length) plans.push({ i: i, x: xx, k: "laya", e: rv.entry, s: rv.stop, t: rv.target });
+          var yb2 = tri(xx, lg ? below : above, lg, sz, colL, false);
+          if (lg) below = yb2 + 3; else above = yb2 - 3;
+          sigs.push(["laya", lg ? "Long" : "Short", rv.model || "", rv.entry || null, rv.stop || null, rv.target || null, "", Bg.time]);
+        }
+        (cd.model_watch || []).forEach(function (w) {
+          var lw = w.side === "Long", cyw = lw ? below + sz : above - sz;
+          g.strokeStyle = C["--watch"]; g.setLineDash([2, 2]); g.lineWidth = 1.3; g.beginPath(); g.arc(xx, cyw, sz * 0.8, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); g.lineWidth = 1;
+          if (lw) below += sz * 2 + 2; else above -= sz * 2 + 2;
+          sigs.push(["watch", w.side, w.model, w.entry, w.stop, w.target, "", Bg.time]);
+        });
       }
-      g.textAlign = "left";
+      // entry / stop / target: the latest set-up and the latest alert, and the candle under the cursor or selected
+      var hovI = CH.hover && CH.hover.x < plotW ? Math.round(n - 1 + CH.shift - (plotW - rpad - CH.hover.x) / slot) : -1, lastK = {};
+      plans.forEach(function (pl) { lastK[pl.k] = Math.max(lastK[pl.k] == null ? -1 : lastK[pl.k], pl.i); });
+      var drawn = plans.filter(function (pl) { return pl.i === lastK[pl.k] || pl.i === hovI || bars[pl.i].seq === S.selected; });
+      drawn.forEach(function (pl) { plan(pl.x, pl.e, pl.s, pl.t); });
+      cv.dataset.plans = String(drawn.length);
+      g.textAlign = "left"; g.textBaseline = "alphabetic";
     }
+    cv.dataset.signals = JSON.stringify(sigs);
     g.restore();
 
     g.fillStyle = C["--panel-2"]; g.fillRect(plotW, 0, AX, H);
@@ -1373,9 +1456,11 @@ button:disabled { opacity: .5; cursor: default }
           }
           g.stroke(); g.lineWidth = 1;
         }
+        var cvdN = 0; for (i = i0; i <= i1; i++) if (bars[i].cvd != null) cvdN++;
+        cv.dataset.cvdPoints = String(cvdN); cv.dataset.cvdPartial = bars[n - 1].cvdNote ? "1" : "0";
       }
       g.font = "10px " + mono; g.fillStyle = C["--muted"]; g.fillText("Volume", W - AX + 6, vt + 9); g.fillText("Δ (colour)", W - AX + 6, vt + 22);
-      if (CH.ly.cvd) { g.fillStyle = C["--accent"]; g.fillText("CVD (line)", W - AX + 6, vt + 35); }
+      if (CH.ly.cvd) { g.fillStyle = C["--accent"]; g.fillText(bars[n - 1].cvdNote ? "CVD (partial)" : "CVD (line)", W - AX + 6, vt + 35); }
     }
 
     // 8. price scale, level tags, last price
@@ -1428,17 +1513,27 @@ button:disabled { opacity: .5; cursor: default }
       var tl = hhmm(bars[hi2].time), tw = g.measureText(tl).width + 12;
       g.fillStyle = C["--ink"]; g.fillRect(hx - tw / 2, H - TB + 1, tw, TB - 1); g.fillStyle = C["--panel"]; g.textAlign = "center"; g.fillText(tl, hx, H - 6); g.textAlign = "left";
     }
-    var R = bars[hi2], parts = [[hhmm(R.time) + (R.forming ? " now" : ""), C["--muted"]], ["O " + fmt(R.o), C["--ink"]], ["H " + fmt(R.h), C["--ink"]], ["L " + fmt(R.l), C["--ink"]], ["C " + fmt(R.c), R.c >= R.o ? C["--buy"] : C["--sell"]],
-                 ["Δ " + (R.d > 0 ? "+" : "") + fmt(R.d, 0), (R.d || 0) >= 0 ? C["--buy"] : C["--sell"]], ["Vol " + fmt(R.v, 0), C["--ink"]]];
-    if (R.vwap && CH.ly.vwap) parts.push(["VWAP " + fmt(R.vwap), C["--watch"]]);
-    if (e9 && hi2 >= 27) parts.push(["EMA9 " + fmt(e9[hi2]), C["--ema1"]]);
-    if (e21 && hi2 >= 63) parts.push(["EMA21 " + fmt(e21[hi2]), C["--ema2"]]);
-    if (CH.ly.cvd && R.cvd != null) parts.push(["CVD " + (R.cvd > 0 ? "+" : "") + fmt(R.cvd, 0), R.cvd >= 0 ? C["--buy"] : C["--sell"]]);
+    var R = bars[hi2], parts = [[hhmm(R.time) + (R.forming ? " now" : "") + (R.eth ? " overnight" : ""), C["--muted"]], ["O " + fmt(R.o), C["--ink"]], ["H " + fmt(R.h), C["--ink"]], ["L " + fmt(R.l), C["--ink"]], ["C " + fmt(R.c), R.c >= R.o ? C["--buy"] : C["--sell"]],
+                 [R.d == null ? "Δ n/a" : "Δ " + (R.d > 0 ? "+" : "") + fmt(R.d, 0), (R.d || 0) >= 0 ? C["--buy"] : C["--sell"]], ["Vol " + fmt(R.v, 0), C["--ink"]]];
+    if ((R.bb || 0) + (R.bs || 0) > 0) parts.push(["big " + (R.bb || 0) + " bought " + (R.bs || 0) + " sold", C["--ink"]]);
+    var tks = {}; (S.setups || []).forEach(function (t) { if (t && t.id) tks[t.id] = t; });
+    ((R.card && R.card.engine_setups) || []).forEach(function (sg) {
+      var tk = tks[sg.ticket];
+      parts.push(["set-up " + sg.side + " " + sg.tag + " E " + fmt(sg.entry) + " S " + fmt(sg.stop) + " T " + fmt(sg.target) + (tk ? " · Laya " + tk.status : ""), sg.side === "Long" ? C["--buy"] : C["--sell"]]);
+    });
+    var rvw = R.card && R.card.laya_review; if (rvw && rvw.action) parts.push(["Laya: " + String(rvw.action).replace(/_/g, " ") + (rvw.entry && /^alert/.test(rvw.action) ? " E " + fmt(rvw.entry) + (rvw.stop ? " S " + fmt(rvw.stop) : "") + (rvw.target ? " T " + fmt(rvw.target) : "") : ""), C["--accent"]]);
+    ((R.card && R.card.model_watch) || []).forEach(function (w) { parts.push(["watch: " + w.model + " " + w.side, C["--watch"]]); });
     if (R.abs && R.abs.length) parts.push(["absorption: " + R.abs.map(function (a) { return a.absorbed + " at " + a.zone; }).join(", "), C["--accent"]]);
-    var rvw = R.card && R.card.laya_review; if (rvw && rvw.action) parts.push(["Laya: " + String(rvw.action).replace(/_/g, " "), C["--accent"]]);
+    if (CH.ly.cvd && R.cvd != null) parts.push(["CVD " + (R.cvd > 0 ? "+" : "") + fmt(R.cvd, 0) + (R.cvdNote ? " (partial)" : ""), R.cvd >= 0 ? C["--buy"] : C["--sell"]]);
+    if (R.vwap && CH.ly.vwap) parts.push(["VWAP " + fmt(R.vwap), C["--watch"]]);
+    if (e9 && e9[hi2] != null) parts.push(["EMA9 " + fmt(e9[hi2]), C["--ema1"]]);
+    if (e21 && e21[hi2] != null) parts.push(["EMA21 " + fmt(e21[hi2]), C["--ema2"]]);
     g.font = "11px " + mono; var hx2 = 8;
     g.fillStyle = C["--panel-2"]; g.globalAlpha = 0.85; g.fillRect(0, 0, plotW, TOP - 8); g.globalAlpha = 1;
     parts.forEach(function (pt) { if (hx2 > plotW - 40) return; g.fillStyle = pt[1]; g.fillText(pt[0], hx2, 14); hx2 += g.measureText(pt[0]).width + 12; });
+    cv.dataset.drawMs = (performance.now() - t0draw).toFixed(1);                  // QA: cost of one frame
+    cv.dataset.liveT = String((S.live && S.live.t) || ""); cv.dataset.drawnAt = String(Date.now());   // QA: which snapshot is on screen, and when
+    cv.dataset.lastTime = String(bars[n - 1].time);
   }
 
   // pan, zoom, crosshair, select
@@ -1510,7 +1605,7 @@ button:disabled { opacity: .5; cursor: default }
     var m = $("chartMeta"); if (!m) return;
     var tfm = Math.round(chartTf() / 60000), live = S.liveOn && S.live && S.live.forming;
     m.textContent = tfm + "-min candles · " + (S.mode === "example" ? "example data (the heatmap and bubbles need the live feed)"
-      : live ? "live: the forming candle, heatmap, bubbles and footprint update 4× a second"
+      : live ? "live: the forming candle, heatmap, bubbles and footprint update 10× a second"
       : "closed candles (the forming candle, heatmap and bubbles come with the IB or Databento feed)");
   }
 

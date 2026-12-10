@@ -55,6 +55,7 @@ namespace FabioOrderflow.Core
         private VolumeProfile _curProfile = new VolumeProfile();
         private decimal _curOpen, _curHigh, _curLow, _curClose;
         private decimal _vwapPv, _vwapV, _vwapPv2, _sessionCvd;
+        private int _sessionNoFlow;              // candles of this session without order flow (history): not in the session CVD
         private List<VolumeNode> _priorNodes = new List<VolumeNode>();
         private List<SessionValue> _valueHistory = new List<SessionValue>();
         // overnight (bars outside the cash session) and London
@@ -241,7 +242,7 @@ namespace FabioOrderflow.Core
             _curKey = key; _curFirst = k; _curProfile = new VolumeProfile();
             _curOpen = _rth[k].Open; _curHigh = _rth[k].High; _curLow = _rth[k].Low; _curClose = _rth[k].Close;
             _sessionCloses.Clear();
-            _vwapPv = 0; _vwapV = 0; _vwapPv2 = 0; _sessionCvd = 0;
+            _vwapPv = 0; _vwapV = 0; _vwapPv2 = 0; _sessionCvd = 0; _sessionNoFlow = 0;
             _location = ValueLocation.Inside;
             _signalsThisSession = 0; _lastSignalRth = -1000; _lastSignalAbsorb = -1;
         }
@@ -280,6 +281,7 @@ namespace FabioOrderflow.Core
             var b = _rth[k];
             foreach (var l in _rthLevels[k]) { _curProfile.Add(l); _vwapPv += l.Price * (l.Bid + l.Ask); _vwapV += l.Bid + l.Ask; _vwapPv2 += l.Price * l.Price * (l.Bid + l.Ask); }
             _sessionCvd += b.Delta;
+            if (!b.HasFlow) _sessionNoFlow++;
             _curHigh = Math.Max(_curHigh, b.High);
             _curLow = Math.Min(_curLow, b.Low);
             _curClose = b.Close;
@@ -487,6 +489,7 @@ namespace FabioOrderflow.Core
                 c.VwapSd = var > 0 ? (decimal)Math.Sqrt(var) : 0;
             }
             c.SessionCvd = _sessionCvd + b.Delta;
+            c.SessionCvdMissing = _sessionNoFlow + (b.HasFlow ? 0 : 1);
             var devLv = MarketMap.Levels(DevelopingProfile(k), _p.TickSize, _p.ValueAreaPct);
             if (devLv.Valid) { c.DevPoc = devLv.Poc; c.DevVah = devLv.Vah; c.DevVal = devLv.Val; }
 
@@ -534,7 +537,8 @@ namespace FabioOrderflow.Core
                 var sq = BarStats.Rolling(_rth, Math.Max(0, k - _p.SqueezeBars + 1), _p.StatsWindow);
                 c.InCompression = k - _p.SqueezeBars + 1 >= _curFirst && DeepCharts.Compression(_rth, k, _p.SqueezeBars, sq.AvgRange, _p, out hi, out lo);
             }
-            c.EngineSignal = _pending.Any(sg => sg.ConfirmIndex == k);
+            c.Signals = _pending.Where(sg => sg.ConfirmIndex == k).ToList();
+            c.EngineSignal = c.Signals.Count > 0;
             return c;
         }
 
@@ -609,7 +613,16 @@ namespace FabioOrderflow.Core
             {
                 if (_onCacheIndex != _ethIndex) { _onCacheIndex = _ethIndex; _onLive = OvernightLevels(); }
                 m.Overnight = _onLive;
-                if (_lonHigh > decimal.MinValue) { m.HasLondon = true; m.LondonHigh = _lonHigh; m.LondonLow = _lonLow; }
+                decimal lh = _lonHigh, ll = _lonLow;
+                if (_ethIndex >= 0 && _ethBar != null)                 // the forming overnight candle counts for the live high / low
+                {
+                    var t = _ethBar.Time.TimeOfDay;
+                    if (t >= _p.LondonStart && t < _p.RthStart) { lh = Math.Max(lh, _ethBar.High); ll = Math.Min(ll, _ethBar.Low); }
+                    if (_onLive != null && _onLive.Valid && (_ethBar.High > _onLive.High || _ethBar.Low < _onLive.Low))
+                        m.Overnight = new LevelSet { Valid = true, Poc = _onLive.Poc, Vah = _onLive.Vah, Val = _onLive.Val,
+                                                     High = Math.Max(_onLive.High, _ethBar.High), Low = Math.Min(_onLive.Low, _ethBar.Low) };
+                }
+                if (lh > decimal.MinValue) { m.HasLondon = true; m.LondonHigh = lh; m.LondonLow = ll; }
             }
             if (!inRth || _rth.Count == 0 || _curKey == null) return m;
 
@@ -622,6 +635,7 @@ namespace FabioOrderflow.Core
             {
                 foreach (var l in _rthLevels[k]) { decimal vol = l.Bid + l.Ask; pv += l.Price * vol; v += vol; pv2 += l.Price * l.Price * vol; }
                 cvd += _rth[k].Delta;
+                if (!_rth[k].HasFlow) m.SessionCvdMissing++;
             }
             if (v > 0)
             {
@@ -630,6 +644,7 @@ namespace FabioOrderflow.Core
                 m.VwapSd = var > 0 ? (decimal)Math.Sqrt(var) : 0;
             }
             m.SessionCvd = cvd;
+            m.SessionCvdMissing += _sessionNoFlow;
             m.DeltaLevels = SessionDeltaLevels(_rth[k].Close);
             m.Swing = MarketMap.SwingDeltaLevel(_rth, _rthLevels, _curFirst, k);
             if (st.Ib != null && st.Ib.Started) { m.IbHigh = st.Ib.High; m.IbLow = st.Ib.Low; m.IbComplete = st.Ib.Complete; m.IbBreakout = st.Ib.Breakout.ToString(); }

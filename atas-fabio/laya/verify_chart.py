@@ -91,13 +91,16 @@ def imbalances(rows, tick, ratio=3.0):
     bid = {round(r[0], 2): r[1] for r in rows}
     ask = {round(r[0], 2): r[2] for r in rows}
     bi, si = [], []
-    for r in rows:
-        below = bid.get(round(r[0] - tick, 2))
-        if below is not None and r[2] > 0 and r[2] >= ratio * max(below, 1):
-            bi.append(round(r[0], 2))
-        above = ask.get(round(r[0] + tick, 2), 0)
-        if r[1] > 0 and r[1] >= ratio * max(above, 1):
-            si.append(round(r[0], 2))
+    hi, lo = max(r[0] for r in rows), min(r[0] for r in rows)
+    for r in rows:      # a price inside the candle with no trade counts as 0; below the low / above the high: not compared
+        if r[0] - tick >= lo - tick / 10:
+            below = bid.get(round(r[0] - tick, 2), 0)
+            if r[2] > 0 and r[2] >= ratio * max(below, 1):
+                bi.append(round(r[0], 2))
+        if r[0] + tick <= hi + tick / 10:
+            above = ask.get(round(r[0] + tick, 2), 0)
+            if r[1] > 0 and r[1] >= ratio * max(above, 1):
+                si.append(round(r[0], 2))
 
     def stacked(ps):
         ps, out, st = sorted(ps), [], 0
@@ -460,7 +463,8 @@ def check_bubbles(live, cards):
     bars = [(ex_ms(c["time"]), c["bar"]) for c in cards] + [(ex_ms(f["time"]), f)]
     n = bad = unk = 0
     msgs = []
-    for t, px, size, side in bigs:
+    for b in bigs:
+        t, px, size, side = b[:4]                     # [unix ms, price, size, side, seq]: one whole aggressor order
         e = t - off
         bar = next((b for s, b in reversed(bars) if s <= e < s + tf), None)
         if bar is None:

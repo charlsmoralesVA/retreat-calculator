@@ -46,10 +46,13 @@ namespace FabioOrderflow.Core
         public string Bias = "", BiasNote = "", Location = "", AuctionVs3Month = "";
         public decimal PriorPoc, PriorVah, PriorVal, Vwap, VwapSd, IbHigh, IbLow;
         public decimal DevPoc, DevVah, DevVal, SessionCvd;
+        public int SessionCvdMissing;                         // candles of the session without order flow so far (see MarketMap.CvdNote)
         public string NearestZone = ""; public decimal NearestZonePrice; public string NearestZoneSide = ""; public decimal NearestZoneTicks;   // nearest TRADE zone
         public string NearestLevel = ""; public decimal NearestLevelPrice;                                                                   // nearest level of any kind
         public string ApproachState = ""; public decimal ApproachEfficiency;
         public bool EngineSignal;            // the engine fired a set-up on this candle
+        /// <summary>The set-ups the engine fired on this candle (side, model, entry, stop, target, ticket): drawn on the chart.</summary>
+        public List<SetupEvaluation> Signals;
         public SetupEvaluation Checklist;    // engine checklist of the most relevant zone at this candle
 
         /// <summary>Order book around price at the candle's close (live only; null when ATAS sends no market depth).</summary>
@@ -91,6 +94,14 @@ namespace FabioOrderflow.Core
                     { "in_compression", InCompression } } },
                 { "engine_signal", EngineSignal }
             };
+            if (SessionCvdMissing > 0) ((Dictionary<string, object>)d["context"])["session_cvd_note"] = MarketMap.CvdNote(SessionCvdMissing);
+            if (Signals != null && Signals.Count > 0)
+                d["engine_setups"] = Signals.Select(x => (object)new Dictionary<string, object>
+                {
+                    { "ticket", x.TicketId ?? "" }, { "model", x.Model }, { "tag", x.Tag }, { "side", x.Side.ToString() },
+                    { "zone", x.Zone == null ? "" : x.Zone.Label }, { "zone_price", x.Zone == null ? 0m : x.Zone.Price },
+                    { "entry", x.Entry }, { "stop", x.Stop }, { "target", x.Target }, { "rr", R(x.Rr) }
+                }).ToList();
             if (!HasFlow) d["order_flow"] = "none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced)";
             if (FromHistory) d["from_history"] = "rebuilt from the history when the feed started: closed before this run, not in real time";
             if (withChecklist && Checklist != null)
@@ -133,13 +144,16 @@ namespace FabioOrderflow.Core
             decimal tick = rows.Count > 1 ? rows.Zip(rows.Skip(1), (a, b) => a.Price - b.Price).Where(x => x > 0).DefaultIfEmpty(0.25m).Min() : 0.25m;
             var bid = rows.ToDictionary(l => l.Price, l => l.Bid);
             var buyImb = new List<decimal>(); var sellImb = new List<decimal>();
+            var ask = rows.ToDictionary(l => l.Price, l => l.Ask);
+            decimal hiP = rows[0].Price, loP = rows[rows.Count - 1].Price;
+            // diagonal: the offer lifted at a price against the bid hit one tick lower (buy), the bid hit against the offer
+            // lifted one tick higher (sell). A price inside the candle with no trade counts as 0; the price below the low
+            // and above the high are not compared (nothing can trade there, so the candle's ends are not imbalances by default)
             foreach (var l in rows)
             {
                 decimal below, above;
-                if (bid.TryGetValue(l.Price - tick, out below) && l.Ask >= ImbalanceRatio * Math.Max(below, 1) && l.Ask > 0) buyImb.Add(l.Price);
-                var up = rows.FirstOrDefault(x => x.Price == l.Price + tick);
-                above = up.Price == l.Price + tick ? up.Ask : 0;
-                if (l.Bid >= ImbalanceRatio * Math.Max(above, 1) && l.Bid > 0) sellImb.Add(l.Price);
+                if (l.Price - tick >= loP) { bid.TryGetValue(l.Price - tick, out below); if (l.Ask > 0 && l.Ask >= ImbalanceRatio * Math.Max(below, 1)) buyImb.Add(l.Price); }
+                if (l.Price + tick <= hiP) { ask.TryGetValue(l.Price + tick, out above); if (l.Bid > 0 && l.Bid >= ImbalanceRatio * Math.Max(above, 1)) sellImb.Add(l.Price); }
             }
             int group = Math.Max(1, (int)Math.Ceiling(rows.Count / 48.0));
             var outRows = new List<object>();

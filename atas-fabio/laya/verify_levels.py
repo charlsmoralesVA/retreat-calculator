@@ -306,7 +306,13 @@ def replay(bars, tick, rth, p, in_cash, forming_time):
     else:                                               # developing overnight: the newest overnight candle may still be uncounted
         overnight = [overnight_of(night, tick, pct, london, s0)]
         if night:
-            overnight.append(overnight_of(night[:-1], tick, pct, london, s0))
+            settled = overnight_of(night[:-1], tick, pct, london, s0)
+            overnight.append(settled)
+            # the engine adds the newest candle to the overnight profile when the next one starts, but its high / low
+            # (and London's) count at once: a new overnight high is a fact as soon as it trades
+            full, part = overnight[0], settled[0]
+            if part is not None and full[0] is not None:
+                overnight.append((dict(part, high=full[0]["high"], low=full[0]["low"]), full[1]))
     return {"sessions": sessions, "shifts": shifts, "last_shift": shifts[-1] if shifts else "Neutral", "narrative": narrative,
             "comp": comp, "auction": auction, "final": final, "current": cur, "overnight": overnight}
 

@@ -3,7 +3,7 @@
 Live CME futures data from your Interactive Brokers account feeds Fabio's engine on your Mac. It is the same engine as the
 ATAS and Databento versions. It builds every candle with its footprint, delta, absorption read, profile and order-book
 walls, and serves the same bridge on localhost:8766. Laya reads every closed candle. The dashboard shows the forming
-candle, its live footprint and a heatmap of the order book, refreshed 4 times a second.
+candle, its live footprint and a heatmap of the order book, refreshed 10 times a second.
 
 ```
 IB Gateway (on your Mac, logged in) -- tick-by-tick trades + quotes + 10-level book --> laya/ib_live.py
@@ -171,8 +171,10 @@ stop, target and outcome in R. The buttons filter by type, and "Timeline and che
 - **Chart:** the forming candle is drawn dashed ("now") and moves with every poll.
 - **Footprint:** the *Live* button shows the forming candle's footprint as it builds, with 3:1 diagonal imbalances.
   Click a candle in the tape to look at a closed one.
-- **Refresh:** the engine rebuilds the live view every 100 ms and the dashboard asks for it every 250 ms. A trade
-  appears on screen within about a quarter of a second of reaching your Mac.
+- **Refresh:** the engine rebuilds the live view every 100 ms and the dashboard receives each one as soon as it is
+  built (it waits on the request instead of asking on a timer). A trade is on screen within about 0.1 s of reaching
+  your Mac (measured: 9.8 views a second, each drawn 8 ms after it was built; `node app/tests/latency_test.cjs`), and a
+  closed candle's card replaces the forming candle in the same frame.
 
 ## How fast, honestly
 

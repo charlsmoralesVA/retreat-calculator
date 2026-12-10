@@ -122,7 +122,10 @@ function startLive(dll, hist) {
       check(at('VAH') === ps.vah && at('POC') === ps.poc && at('VAL') === ps.val, `chart lines: prior VAH/POC/VAL ${at('VAH')}/${at('POC')}/${at('VAL')} = the API`);
       check(at('dVAH') === dv.vah && at('dPOC') === dv.poc && at('dVAL') === dv.val, `chart lines: developing VAH/POC/VAL = the API`);
       if (m.overnight) check(at('ONH') === m.overnight.high && at('ONL') === m.overnight.low, 'chart lines: overnight high / low = the API');
-      if (m.initial_balance) check(at('IBH') === m.initial_balance.high && at('IBL') === m.initial_balance.low, 'chart lines: IB high / low = the API');
+      if (m.initial_balance) {                       // while the first hour is still forming the lines read dIBH / dIBL
+        const d = m.initial_balance.complete === false ? 'd' : '';
+        check(at(d + 'IBH') === m.initial_balance.high && at(d + 'IBL') === m.initial_balance.low, 'chart lines: ' + d + 'IB high / low = the API');
+      }
     } else console.log('  skip  today is not a trading day: no cash session to rebuild on the tape');
 
     // ---- the feed badge never shows made-up data as a green "live"
