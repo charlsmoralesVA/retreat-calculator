@@ -67,7 +67,9 @@ if [ $DATABENTO = 1 ] || [ $IB = 1 ]; then
     echo "updating the history from IB (1-minute bars; the first run takes ~12 min, later runs seconds; log: /tmp/fabio-ib-history.log) ..."
     "$PY" -u "$ROOT/laya/ib_history.py" --product "$PRODUCT" --port "$IBPORT" --days "${LAYA_IB_HISTORY_DAYS:-66}" >>/tmp/fabio-ib-history.log 2>&1 \
       && tail -1 /tmp/fabio-ib-history.log || echo "  history update failed (see /tmp/fabio-ib-history.log); starting with what is there"
-    HF="${LAYA_HISTORY:-data/$PRODUCT.bars.gz}"; [ -f "$HF" ] || HF="data/$PRODUCT.ib.bars.gz"
+    # the IB history just refreshed (up to the last 5 minutes); an older data/$PRODUCT.bars.gz would leave out the
+    # sessions since it was made. LAYA_HISTORY=file uses another file.
+    HF="${LAYA_HISTORY:-data/$PRODUCT.ib.bars.gz}"; [ -f "$HF" ] || HF="data/$PRODUCT.bars.gz"
     HIST=(); [ -f "$HF" ] && HIST=(--history "$HF")
     echo "starting the Interactive Brokers live feed for $PRODUCT on port $IBPORT (log: /tmp/fabio-live.log) ..."
     dotnet "$LIVE" --instrument "$PRODUCT" --tick-size "$TICK" ${LAYA_ENGINE_SETTINGS:+--settings "$LAYA_ENGINE_SETTINGS"} ${HIST[@]+"${HIST[@]}"} --source "Interactive Brokers (tick-by-tick + 10-level book)" \

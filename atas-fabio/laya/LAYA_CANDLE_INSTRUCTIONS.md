@@ -51,11 +51,20 @@ Each call gives you JSON:
    against the fade once the other side has won at the zone. The bias pillar is the multi-session auction (value
    migration, `vs_3_month_value`), not today's CVD. `in_compression` warns against trading the middle of a range, not a
    battle won at the edge of value.
-6. **The model.** Name the Fabio model this matches, in your skill's terms (for example value-area fade, POC rejection,
-   reload / rejection after trapped traders, IVB breakout, gap, momentum or reload trend, locked value, stacked
-   profiles), or `none`.
+6. **The model.** Name the Fabio model this matches, in your skill's terms, or `none`. Keep all of Fabio's models in
+   view (Grep your skill for the one in play; its rules decide, not this list):
+   - traded by the engine: value-area fade (VAH / VAL from inside value), the POC as a rejector after acceptance
+     outside value (while balanced the POC is the magnet, a target, not a zone to fade);
+   - watched by the engine (`model_watch`, item 8) until switched on after a backtest: delta (sniper) levels, momentum
+     trend, reload trend, trapped participants (reload vs rejection), locked value, stair, gap, band squeeze /
+     compression, stacked profiles (POC hint, explosion rule), delta print, deep effort (path of least resistance), IVB
+     model 1 and model 2, volume ledge, the 3-month composition edges, the swing delta level;
+   - no engine version, yours to spot on the tape: retreat and passover zones, the trigger-point entry, strong vs weak
+     reaction at the area, the volume + price combined set-up, mean reversion inside the range.
 7. **Missing order flow.** A candle with `order_flow: none` comes from 1-minute history: its delta, footprint and big
    trades are unknown, not zero. Use its price, range and volume only, and never call it balanced or absorbed.
+   A candle with `from_history` closed before you started (the feed restarted mid-session and rebuilt the day): read it
+   as context; anything it set up is already history, so do not alert on it.
    When `state.feed.source` names Interactive Brokers, every buyer / seller side was inferred from the bid and offer
    (IB does not send the exchange's aggressor flag). Strong deltas, absorption at an extreme and big prints are
    dependable; a small delta or a single imbalance row is not. Do not let a marginal footprint detail decide a set-up.

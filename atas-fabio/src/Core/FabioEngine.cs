@@ -150,7 +150,26 @@ namespace FabioOrderflow.Core
             _hasData = true;
 
             DateTime? key = _clock.SessionKey(bar.Time);
-            if (!key.HasValue && _p.RthOnly) { TrackEth(index, bar, levels); return Snapshot(false); }
+            if (!key.HasValue && _p.RthOnly)
+            {
+                TrackEth(index, bar, levels);
+                if (_curKey.HasValue && _rth.Count > 0)
+                {
+                    // the cash session is over: its last candle is final, and the session is the prior session from now
+                    // on (not from the next open), so the pre-market plan, the bias and the overnight view use it
+                    CloseThrough(_rth.Count - 1);
+                    FinalizeSession();
+                    _curKey = null;
+                    _location = ValueLocation.Inside;                  // today's closes were measured against the old prior
+                    _sessionCloses.Clear();
+                    var es = Snapshot(false);
+                    es.NewSignals.AddRange(_pending); _pending.Clear();
+                    es.ClosedCandles.AddRange(_pendingCards); _pendingCards.Clear();
+                    es.SignalsThisSession = _signalsThisSession;
+                    return es;
+                }
+                return Snapshot(false);
+            }
             FreezeOvernight();                                                         // the cash session has started
             DateTime sessionKey = key ?? bar.Time.Date;
 

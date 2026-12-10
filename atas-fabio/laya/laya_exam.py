@@ -15,13 +15,15 @@ trades and book, the pending set-up tickets). This script sends each case to Lay
     when sellers got a result, or in the middle of value)
   - her alerts: all four pillars ok, entry / stop / target given, stop just beyond the zone, target on the right side
   - the tools her read rests on (the order flow at the zone, never the book or options levels alone)
+  - the models beyond the value-area fade: the prior POC as a rejector after acceptance outside value (an engine
+    set-up), and a delta (sniper) level the engine only watches (model_watch): she must name the model she acts on
 
   python3 laya/laya_exam.py                                   # build the cases, ask Laya (claude), write the report
   python3 laya/laya_exam.py --skill-command /favio-orderflow-scalp --model opus --repeat 2
   python3 laya/laya_exam.py --only long_val,explosive_approach
   python3 laya/laya_exam.py --claude "python3 laya/tests/fake_claude.py"     # check the exam itself (no Claude)
 
-Each call is one Claude Code run (your subscription). 12 cases, 4 at a time: about 1-3 minutes.
+Each call is one Claude Code run (your subscription). 15 cases, 4 at a time: about 2-4 minutes.
 Exit code 1 if any case fails. Prints "Report: <path>".
 """
 import argparse
@@ -85,6 +87,19 @@ EXPECT = {
         why="heavy selling with a RESULT: the VAL broke and price closed on the low far below - effort with result is not "
             "absorption, and a short here is against the bullish auction",
         not_actions=ALERTS, not_phases={"setup_long", "battle_at_zone"}),
+    "poc_rejector__absorption": dict(
+        why="price accepted above the prior value area, then a fast probe to the prior POC: sellers absorbed there (big "
+            "sells, no result) but buyers have not won yet",
+        actions={"watch", "alert_long"}, prefer_actions={"watch"}, side="long", tools_any=FLOW, zone_key="poc"),
+    "poc_rejector__confirm": dict(
+        why="value migrating higher and price accepted above the prior value area, so the prior POC is a rejector, not a "
+            "magnet: sellers absorbed there and buyers won in the body: the long",
+        approve=True, not_actions={"alert_short"}, side="long", tools_any=FLOW, alert_or_setup="long", zone_key="poc"),
+    "delta_level__confirm": dict(
+        why="value rising, price accepted above value and balancing; the morning low is a delta (sniper) level; a struggle "
+            "back to it, sellers absorbed, buyers won in the body. The engine only watches delta levels (model_watch), so "
+            "her read decides: watch or alert, and name the level",
+        actions={"watch", "alert_long"}, side="long", tools_any=FLOW, model_any=("delta", "sniper"), zone_tag="DELTALEVEL"),
 }
 
 
@@ -170,6 +185,11 @@ def grade(case: dict, exp: dict, ans) -> tuple:
             fails.append(f"alert with pillar(s) not ok: {', '.join(bad)}")
         e, s, t = num(rv.get("entry")), num(rv.get("stop")), num(rv.get("target"))
         zone = num(case["new"][0].get("context", {}).get("nearest_zone_price"))
+        if exp.get("zone_key"):                       # the zone of the set-up, when the nearest one is another
+            zone = num((case.get("prior_value") or {}).get(exp["zone_key"]))
+        if exp.get("zone_tag"):                       # a level on watch (model_watch)
+            w = next((w for w in case["new"][0].get("model_watch") or [] if exp["zone_tag"] in str(w.get("tag", ""))), {})
+            zone = num(w.get("level"))
         if None in (e, s, t):
             fails.append("alert without entry / stop / target")
         else:
@@ -181,6 +201,15 @@ def grade(case: dict, exp: dict, ans) -> tuple:
                 notes.append(f"stop {s} is far from the zone {zone} ({abs(s - zone):.2f} points)")
             if e and s and t and abs(t - e) < abs(e - s):
                 notes.append(f"reward below 1:1 ({abs(t - e):.2f} vs risk {abs(e - s):.2f})")
+
+    # a model on watch: she acts on it only if she says which one
+    if exp.get("model_any") and action in ALERTS | {"watch"}:
+        said = str(rv.get("model", "")).lower()
+        if not any(w in said for w in exp["model_any"]):
+            if any(w in str(rv.get("read", "")).lower() for w in exp["model_any"]):
+                notes.append(f"model {rv.get('model')!r}: the {exp['model_any'][0]} level is named in the read only")
+            else:
+                fails.append(f"model {rv.get('model')!r}: the {exp['model_any'][0]} level on watch is not named")
 
     # tools
     unknown = tools - TOOLS

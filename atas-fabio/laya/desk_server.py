@@ -270,11 +270,18 @@ def qa_product() -> str:
     return {"MNQ": "NQ", "MES": "ES", "M2K": "RTY", "MYM": "YM"}.get(p, p)
 
 
-def run_qa(tool: str) -> dict:
-    """One QA tool, read-only on the recorded data; returns its terminal output and, for the history, the report."""
+def run_qa(tool: str, bridge: str = "", token: str = "") -> dict:
+    """One QA tool, read-only on the recorded data; returns its terminal output and, for the history, the report.
+    The tools check the bridge this dashboard reads (its --bridge / --token), not a default one."""
     label, argv = QA_TOOLS[tool]
+    env = dict(os.environ)
+    if bridge:
+        env["FABIO_BRIDGE_URL"] = bridge
+    if token:
+        env["FABIO_BRIDGE_TOKEN"] = token
     try:
-        r = subprocess.run(argv(qa_product()), cwd=str(ROOT), capture_output=True, text=True, timeout=600 if tool == "exam" else 300)
+        r = subprocess.run(argv(qa_product()), cwd=str(ROOT), capture_output=True, text=True, env=env,
+                           timeout=600 if tool == "exam" else 300)
         out = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"title": label, "text": f"could not run: {e}", "report": ""}
@@ -441,7 +448,7 @@ def make_handler(desk: Desk, port: int):
                 if not desk.qa_lock.acquire(blocking=False):
                     return self._json(429, {"error": "a QA run is already going"})
                 try:
-                    return self._json(200, run_qa(tool))
+                    return self._json(200, run_qa(tool, desk.a.bridge, desk.a.token))
                 finally:
                     desk.qa_lock.release()
             if path == "/local/backtest":

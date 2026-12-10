@@ -550,8 +550,13 @@ button:disabled { opacity: .5; cursor: default }
       if (fd.live && fc && fc.closes_in_s != null) txt += " · candle closes in " + Math.max(0, Math.round(fc.closes_in_s)) + " s";
       if (fd.quiet) txt += " · no trades for " + Math.round(fd.seconds_since_trade) + " s";
       if (fd.error) txt += " · " + fd.error;
-      setPill("feedPill", "feedText", fd.live && !fd.quiet && !fd.error ? "on" : fd.error ? "off" : "wait", txt);
-      $("feedPill").title = "Live data: " + (fd.source || "") + ". " + (fd.close_delay_s_median != null ? "Candles close " + fd.close_delay_s_median + " s after their end (median). " : "") + (fd.note || "");
+      // made-up data never shows as a green "live": a test / stand-in feed, or synthetic candles under the levels
+      var notMarket = [fd.test_feed ? "TEST FEED, not a market" : "", fd.history_synthetic ? "SYNTHETIC HISTORY: levels not the market's" : ""]
+        .filter(Boolean).join(" · ");
+      if (notMarket) txt = notMarket + " · " + txt;
+      setPill("feedPill", "feedText", fd.live && !fd.quiet && !fd.error && !notMarket ? "on" : fd.error ? "off" : "wait", txt);
+      $("feedPill").title = (notMarket ? notMarket + ". " : "Live data: ") + (fd.source || "") + ". " + (fd.close_delay_s_median != null ? "Candles close " + fd.close_delay_s_median + " s after their end (median). " : "")
+        + (fd.history_source ? "History: " + fd.history_source + ". " : "") + (fd.note || "");
     }
     $("sBias").textContent = b.final || "-";
     $("sBias").style.color = b.final === "Bullish" ? "var(--buy)" : b.final === "Bearish" ? "var(--sell)" : "";
@@ -635,14 +640,17 @@ button:disabled { opacity: .5; cursor: default }
 
       var nums = el("div", "num");
       nums.appendChild(el("div", null, fmt(bar.close)));
-      var d = el("div"); var dv = el("span", (bar.delta || 0) >= 0 ? "pos" : "neg", "Δ " + ((bar.delta || 0) > 0 ? "+" : "") + fmt(bar.delta, 0));
-      d.appendChild(dv); d.appendChild(document.createTextNode("  " + fmt(bar.delta_vs_avg, 1) + "×")); nums.appendChild(d);
+      var noFlow = !!c.order_flow;                                  // a 1-minute history candle: delta unknown, not zero
+      var d = el("div"); var dv = noFlow ? el("span", "muted", "Δ n/a") : el("span", (bar.delta || 0) >= 0 ? "pos" : "neg", "Δ " + ((bar.delta || 0) > 0 ? "+" : "") + fmt(bar.delta, 0));
+      if (noFlow) dv.title = "No order flow: rebuilt from 1-minute history (delta, footprint and big trades unknown)";
+      d.appendChild(dv); if (!noFlow) d.appendChild(document.createTextNode("  " + fmt(bar.delta_vs_avg, 1) + "×")); nums.appendChild(d);
       var cp = el("div", "cp"); cp.title = "close position in the bar's range"; var mark = el("b"); mark.style.left = "calc(" + Math.round((bar.close_position || 0) * 100) + "% - 1px)"; cp.appendChild(mark); nums.appendChild(cp);
       li.appendChild(nums);
 
       var rd = el("div", "read");
       var chips = el("div", "chips");
       if (r) { chips.appendChild(chip(r.phase || "", r.phase)); chips.appendChild(chip(r.action || "", r.action)); if (r.model && r.model !== "none") chips.appendChild(chip(r.model, "")); if (r.confidence != null && !r.provisional) chips.appendChild(el("span", "muted mono", r.confidence + "%")); }
+      else if (c.from_history) { var hc = chip("history", ""); hc.title = "Closed before Laya started (rebuilt from the history at start): not read live"; chips.appendChild(hc); }
       else chips.appendChild(chip("not read yet", ""));
       if (r && r.latency_s != null) {
         var sp = r.provisional ? "verdict " + fmt(r.latency_s, 1) + " s"
@@ -900,7 +908,7 @@ button:disabled { opacity: .5; cursor: default }
     var d = S.live; if (!d) return;
     var f = d.forming, bar = $("liveBar"); bar.textContent = "";
     var add = function (text, cls) { var e = el("span", cls, text); bar.appendChild(e); return e; };
-    add((d.contract || "") + "  " + fmt(d.last)).style.fontWeight = "600";
+    add((d.contract || "") + "  " + (d.last > 0 ? fmt(d.last) : "no trade yet")).style.fontWeight = "600";
     if (d.bid != null && d.ask != null) add("bid " + fmt(d.bid) + " × " + fmt(d.bid_size, 0) + "  |  " + fmt(d.ask) + " × " + fmt(d.ask_size, 0) + " offer");
     if (f) {
       add("candle " + hhmm(f.time) + "  O " + fmt(f.open) + " H " + fmt(f.high) + " L " + fmt(f.low) + " C " + fmt(f.close));
@@ -1058,7 +1066,7 @@ button:disabled { opacity: .5; cursor: default }
   function chartBars() {
     var out = CH.list.map(function (c) {
       var b = c.bar, L = c.footprint_ladder;
-      return { seq: c.seq, time: c.time, session: c.session, o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume, d: b.delta, card: c,
+      return { seq: c.seq, time: c.time, session: c.session, o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume, d: c.order_flow ? null : b.delta, card: c,
                rows: L && L.rows_high_to_low, tpr: (L && L.ticks_per_row) || 1, bi: (L && L.buy_imbalances) || [], si: (L && L.sell_imbalances) || [],
                sbi: (L && L.stacked_buy_imbalances) || [], ssi: (L && L.stacked_sell_imbalances) || [], abs: c.absorption || [],
                cvd: c.context && c.context.session_cumulative_delta, vwap: c.context && c.context.vwap, sd: c.context && c.context.vwap_sd };
@@ -1128,6 +1136,7 @@ button:disabled { opacity: .5; cursor: default }
     for (var i = i0; i <= i1; i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
     if (!isFinite(lo)) { lo = bars[n - 1].l; hi = bars[n - 1].h; }
     var levels = chartLevels(), span0 = Math.max(hi - lo, CH.tick * 8);
+    cv.dataset.levels = JSON.stringify(levels.map(function (l) { return [l.label, l.p]; }));   // the lines drawn (checked by the tests)
     levels.forEach(function (l) { if (l.p > lo - span0 * 0.35 && l.p < hi + span0 * 0.35) { lo = Math.min(lo, l.p); hi = Math.max(hi, l.p); } });
     var pad = Math.max((hi - lo) * 0.06, CH.tick * 2), mid = (hi + lo) / 2, half = ((hi - lo) / 2 + pad) * CH.yZoom;
     lo = mid - half; hi = mid + half;

@@ -97,7 +97,7 @@ def main() -> int:
                 if heat:
                     after = heat[-1]["t"]
                 seen["bigs"] = max(seen["bigs"], len(d.get("big_trades") or []))
-                got = get("/candles?limit=50").get("candles", [])
+                got = get("/candles?limit=300").get("candles", [])
                 if got:
                     candles = got
                 for c in got:
@@ -146,15 +146,23 @@ def main() -> int:
     for l in (seen.get("verify") or "").splitlines():
         p = l.split()
         if l.startswith("  ") and len(p) > 2:
-            vlines[p[1] + (" " + p[2] if p[1] in ("value", "VWAP", "data", "card") else "")] = p[0]
+            vlines[p[1] + (" " + p[2] if p[1] in ("value", "VWAP", "data", "card", "prior", "delta", "swing") else "")] = p[0]
     print("\n".join("     " + l for l in (seen.get("verify") or "").splitlines()[1:]))
     for k in ("candles", "forming", "profile", "value area", "VWAP ±σ", "HVN", "heatmap", "bubbles"):
         ok(vlines.get(k) == "ok", f"accuracy check on the IB path: {k} recomputed and equal")
+    for k in ("history", "prior session", "value ladder", "bias", "overnight", "location"):
+        ok(vlines.get(k) == "ok", f"levels on the IB path, from fabio-live's own bar files: {k} recomputed and equal")
     ok(not any(v == "FAIL" for k, v in vlines.items() if k != "data source"), "accuracy check on the IB path: nothing else fails")
     ok(vlines.get("data source") == "FAIL", "the IB stand-in is flagged as test data, never as a live market")
     ok(seen["bigs"] >= 1, f"/live: big trades for the heatmap ({seen['bigs']})")
     ok(seen["changes"] >= seen["polls"] * 0.6, f"/live changes on nearly every 200 ms poll ({seen['changes']}/{seen['polls']})")
-    live_c = [c for c in candles if c.get("footprint") and c["bar"].get("volume", 0) > 0]
+    # live candles: built from IB's trades in this run (today's candles rebuilt from the delta-less IB history at the start
+    # are marked from_history and carry the "no order flow" note, rightly)
+    live_c = [c for c in candles if c.get("footprint") and c["bar"].get("volume", 0) > 0 and not c.get("from_history")]
+    hist_c = [c for c in candles if c.get("from_history")]
+    first_live = min((c["time"] for c in live_c), default="")
+    ok(hist_c and first_live and all(c["time"] < first_live for c in hist_c),
+       f"today's candles from before the start are on the tape, marked from_history, all before the live ones ({len(hist_c)})")
     ok(candles and len({c["time"] for c in candles}) == len(candles), f"candles, none twice ({len(candles)})")
     ok(live_c and any(c["bar"].get("delta") not in (0, None) for c in live_c[-3:]), "the live candles have footprint and delta")
     ok(any(any(w["size"] >= 900 for w in (c.get("liquidity") or {}).get("bid_walls", [])) for c in candles),

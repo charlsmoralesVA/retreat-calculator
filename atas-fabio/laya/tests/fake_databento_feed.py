@@ -62,9 +62,9 @@ while time.time() < end:
         out({"e": "trade", "ts": ns(boundary - 0.2), "px": price, "sz": 2, "side": "A", "sym": "ESZ6"})
     if tn >= next_book:
         next_book = tn + 0.1
+        if not (price - 2.5 - 1e-9 <= wall <= price - 0.25 + 1e-9):
+            wall = price - 1.0          # the wall stays in every book sent (it moves before the book is built)
         bids = [[round(price - 0.25 * i, 2), 900 if abs(price - 0.25 * i - wall) < 0.01 else rnd.randint(20, 80)] for i in range(1, 11)]
         asks = [[round(price + 0.25 * i, 2), rnd.randint(20, 80)] for i in range(1, 11)]
-        if all(abs(b[0] - wall) > 0.01 for b in bids):
-            wall = price - 1.0
         out({"e": "book", "ts": ns(tn), "sym": "ESZ6", "b": bids, "a": asks})
     time.sleep(0.04)

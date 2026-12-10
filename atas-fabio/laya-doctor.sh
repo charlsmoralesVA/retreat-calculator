@@ -17,6 +17,7 @@ LEFT=(); BROKER=()
 ok()     { echo "  ok    $*"; }
 todo()   { echo "  TODO  $*"; LEFT+=("$*"); }
 broker() { echo "  WAIT  $*"; BROKER+=("$*"); }   # needs the approved IB account: nothing to fix on this Mac
+note()   { echo "  note  $*"; }                     # worth knowing, nothing to fix
 listens() { (exec 3<>/dev/tcp/127.0.0.1/"$1") 2>/dev/null; }
 
 echo "Laya readiness check  $(date '+%Y-%m-%d %H:%M')  ($PRODUCT, IB port $PORT)"
@@ -75,16 +76,96 @@ echo "6. Interactive Brokers"
 if [ -d "/Applications/IB Gateway" ] || ls -d "$HOME"/Applications/IB\ Gateway* /Applications/IB\ Gateway* "$HOME"/Jts >/dev/null 2>&1; then
   ok "IB Gateway (or TWS) installed"
 else broker "IB Gateway not installed: https://www.interactivebrokers.com/en/trading/ibgateway-stable.php"; fi
+case "$PORT" in 4002|7497) note "port $PORT is a PAPER account: it gets CME data only if your live account shares its market data with it (Client Portal: Settings > Paper Trading Account)" ;; esac
 if listens "$PORT"; then
   ok "IB Gateway answers on 127.0.0.1:$PORT"
-  if [ $QUICK = 0 ]; then
-    if "$PY" laya/ib_live.py --check --port "$PORT" --product "$PRODUCT" >/tmp/fabio-ib-check.log 2>&1; then ok "IB live data works ($(tail -1 /tmp/fabio-ib-check.log | cut -c1-90))"
+  # Laya's own IB feed already running: read its status instead of opening a second connection (the same client id would
+  # be refused, and IB caps the tick-by-tick streams per account)
+  RUNNING=$(curl -s -m 2 http://localhost:8766/state 2>/dev/null | "$PY" -c 'import json, sys
+try:
+    f = (json.load(sys.stdin) or {}).get("feed") or {}
+except Exception:
+    f = {}
+if "Interactive Brokers" in str(f.get("source", "")):
+    print("|".join(str(x) for x in (f.get("contract") or "?", f.get("live"), f.get("seconds_since_trade"), f.get("lag_ms"), f.get("error") or "", f.get("test_feed"))))' 2>/dev/null)
+  if [ -n "$RUNNING" ]; then
+    IFS='|' read -r FC FLIVE FSST FLAG FERR FTEST <<<"$RUNNING"
+    if [ "$FTEST" = "True" ]; then todo "the IB feed running on 8766 is a TEST stand-in, not IB: stop it (./laya-service.sh stop) and start Laya with --ib"
+    elif [ -n "$FERR" ]; then broker "Laya's IB feed reports: $FERR"
+    elif [ "$FLIVE" = "True" ]; then ok "Laya's IB feed is running: $FC real time, last trade ${FSST} s ago, ${FLAG} ms behind the exchange"
+    else ok "Laya's IB feed is running: $FC, catching up"; fi
+  elif [ $QUICK = 0 ]; then
+    if "$PY" laya/ib_live.py --check --port "$PORT" --product "$PRODUCT" --client-id 33 >/tmp/fabio-ib-check.log 2>&1; then ok "IB live data works ($(tail -1 /tmp/fabio-ib-check.log | cut -c1-90))"
     else broker "IB connects but the data check failed: $(tail -1 /tmp/fabio-ib-check.log | cut -c1-140)"; fi
   fi
 else broker "IB Gateway not logged in on port $PORT (log in: IB API, Read-Only API on, port $PORT)"; fi
 HF="data/$PRODUCT.ib.bars.gz"
-if [ -f "$HF" ]; then ok "IB history: $HF ($(du -h "$HF" | cut -f1))"
+if [ -f "$HF" ]; then
+  # the levels come from this file: real (not synthetic) and recent (start-laya.sh refreshes it at every start)
+  HI=$("$PY" - "$HF" <<'EOF'
+import datetime as dt, gzip, sys
+syn, last = "?", ""
+with gzip.open(sys.argv[1], "rt") as f:
+    for line in f:
+        if line.startswith("#instrument="):
+            syn = "true" if "synthetic=true" in line else "false"
+        elif line.startswith("B,"):
+            last = line.split(",", 2)[1]
+age = (dt.date.today() - dt.date.fromisoformat(last[:10])).days if last else -1
+print(syn, last[:16].replace("T", " "), age)
+EOF
+)
+  read -r HSYN HLAST HTIME HAGE <<<"$HI"
+  if [ "$HSYN" = "true" ]; then todo "IB history $HF says synthetic=true: delete it and run ./setup-ib.sh (the levels must come from the market)"
+  elif [ "${HAGE:--1}" -gt 4 ] 2>/dev/null; then broker "IB history ends $HLAST $HTIME ($HAGE days ago): start-laya.sh refreshes it from IB at the next start"
+  else ok "IB history: $HF ($(du -h "$HF" | cut -f1), real candles, last $HLAST $HTIME)"; fi
 else broker "IB history not downloaded yet: ./setup-ib.sh (about 12 minutes, once IB Gateway is logged in)"; fi
+# the quarterly roll (CME equity index futures: expiry on the third Friday of Mar / Jun / Sep / Dec; Laya rolls 8 days before)
+ROLL=$("$PY" - "$PRODUCT" <<'EOF'
+import datetime as dt, sys
+p = sys.argv[1].upper()
+if p.lstrip("M") not in ("NQ", "ES", "RTY", "YM", "2K"):
+    sys.exit(0)
+try:
+    from zoneinfo import ZoneInfo
+    now = dt.datetime.now(ZoneInfo("America/New_York")).replace(tzinfo=None)
+except Exception:  # noqa: BLE001
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(hours=5)
+day = (now + dt.timedelta(hours=6)).date()                            # the CME trading date (18:00 starts the next)
+def third_friday(y, m):
+    d = dt.date(y, m, 15)
+    return d + dt.timedelta(days=(4 - d.weekday()) % 7)
+codes = {3: "H", 6: "M", 9: "U", 12: "Z"}
+exps = [(third_friday(y, m), codes[m] + str(y % 10)) for y in (day.year, day.year + 1) for m in (3, 6, 9, 12)]
+exps = [e for e in exps if e[0] >= day]
+i = next(k for k, (e, _) in enumerate(exps) if day <= e - dt.timedelta(days=8))
+front, nxt = exps[i], exps[i + 1]
+switch = front[0] - dt.timedelta(days=7)                              # first trading date on the next contract
+days_left = (switch - day).days
+msg = f"{p}{front[1]} is the front month (expires {front[0]}); {p}{nxt[1]} from the {switch} session"
+if i > 0:
+    msg = f"{p}{front[1]} is the front month since the {exps[i - 1][0] - dt.timedelta(days=7)} session (the old contract expires {exps[i - 1][0]})"
+print(("ROLLWEEK " if 0 <= days_left <= 5 or i > 0 and (day - (exps[i - 1][0] - dt.timedelta(days=7))).days <= 2 else "") + msg)
+EOF
+)
+case "$ROLL" in
+  ROLLWEEK*) note "roll: ${ROLL#ROLLWEEK } - Laya follows it by herself (history back-adjusted, the live feed switches at the session start); check the contract on the dashboard's feed badge" ;;
+  "") ;;
+  *) ok "contract: $ROLL" ;;
+esac
+
+echo "7. This Mac during the session"
+if command -v sntp >/dev/null 2>&1; then
+  OFF=$(sntp -t 3 time.apple.com 2>/dev/null | awk 'NR==1 && $1 ~ /^[+-]?[0-9.]+$/ {print $1}')
+  if [ -z "$OFF" ]; then note "clock: time.apple.com did not answer (offline?)"
+  elif awk -v o="$OFF" 'BEGIN { a = o < 0 ? -o : o; exit (a < 0.5) ? 0 : 1 }'; then ok "clock: ${OFF} s from time.apple.com (candles close on this clock)"
+  else todo "the clock is ${OFF} s off: System Settings > General > Date & Time > Set time and date automatically (candles close on this clock)"; fi
+fi
+if [ "$(uname)" = "Darwin" ]; then
+  if [ "${LAYA_KEEP_AWAKE:-1}" = "0" ]; then todo "LAYA_KEEP_AWAKE=0 in laya.env: the Mac may sleep during the session and the feed stops"
+  else ok "sleep: Laya keeps the Mac awake while she runs (caffeinate)"; fi
+  pmset -g batt 2>/dev/null | head -1 | grep -q "Battery Power" && note "on battery now: plug in for the session (macOS sleeps on battery or with the lid closed, whatever caffeinate says)"
+fi
 
 echo
 if [ ${#LEFT[@]} -eq 0 ] && [ ${#BROKER[@]} -eq 0 ]; then

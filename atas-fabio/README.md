@@ -30,13 +30,20 @@
 > **Accuracy check**: `python3 laya/verify_chart.py` (or **Chart accuracy** on the QA page) recomputes every tool from the raw
 > data, separately from the engine's code, and compares: candles = their footprint, imbalances, VWAP and σ, developing
 > POC / VAH / VAL, CVD, IB, the live profile, today's HVN / LVN, the forming candle, absorption, every heatmap column and bubble, and that the
-> data is live CME data (not practice, example or test data). Tests: `node app/tests/chart_live_test.cjs`, `python3 laya/tests/test_verify_chart.py`.
+> data is live CME data (not practice, example or test data) on a real (not synthetic) history. It also recomputes every level Laya trades
+> from (`laya/verify_levels.py`): the prior session's POC / VAH / VAL, the value ladder, the 3-month composition, the bias, the overnight
+> and London ranges, the location, today's delta levels, the swing sniper level, the prior session's volume nodes and the zones, straight
+> from the bar files (history and live cache, rolls included). Tests: `node app/tests/chart_live_test.cjs`,
+> `node app/tests/desk_values_test.cjs` (every number on the dashboard = the API = the recomputation), `python3 laya/tests/test_verify_chart.py`,
+> `python3 laya/tests/test_verify_levels.py`.
 >
 > **Laya's exam**: `python3 laya/laya_exam.py --skill-command /favio-orderflow-scalp` (or **Laya's exam** on the QA page)
-> runs 12 of Fabio's situations through the real engine (textbook long at VAL, textbook short at VAH, absorption not yet
-> won, and the traps: explosive approach, long against the auction, weak effort, buyers never winning, sellers getting a
+> runs 15 of Fabio's situations through the real engine (textbook long at VAL, textbook short at VAH, absorption not yet
+> won, the prior POC as a rejector after acceptance above value, a delta (sniper) level the engine only watches (`model_watch`),
+> and the traps: explosive approach, long against the auction, weak effort, buyers never winning, sellers getting a
 > result, the middle of value, a book wall and options levels alone). It sends each one to Laya with her live prompt and grades
-> her decision, action, pillars, tools, stop and target against Fabio's rules. Test: `python3 laya/tests/test_laya_exam.py`.
+> her decision, action, pillars, tools, stop and target against Fabio's rules, and that she names the model she acts on.
+> Test: `python3 laya/tests/test_laya_exam.py`.
 > **Mac in one paste:** `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/charlsmoralesVA/retreat-calculator/main/atas-fabio/bootstrap-mac.sh)"`
 > **Which of Fabio's tools ATAS provides, and what Laya watches: [`FABIO_TOOLS.md`](FABIO_TOOLS.md).**
 > **Backtest on years of data before trading: [`BACKTEST_GUIDE.md`](BACKTEST_GUIDE.md).**

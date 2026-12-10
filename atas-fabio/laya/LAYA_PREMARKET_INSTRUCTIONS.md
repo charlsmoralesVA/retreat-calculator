@@ -14,15 +14,16 @@ You get the engine's `state` with `market_map`:
 ## Build the map
 1. **Bias.** Read the value migration over at least 5 sessions. One counter-shift inside a trend is a retracement.
    Where is price against the 3-month composition value: has the auction been accepted outside it or back inside it?
-   Bullish, bearish, or neutral / balanced.
+   Bullish, bearish, or neutral / balanced. If today is an asymmetric bias day as your skill defines it, say so and
+   which side it favours.
 2. **Pre-market context.** Where is the overnight / London trade against the prior value area (above, inside, below)?
    Is there a gap from the prior close? What does that imply for the open (balance, P or V shaped pre-market profile if
    your skill describes it)?
 3. **Key levels.** The levels that matter today, each with why: prior VAH / VAL / POC, composition edges, overnight and
    London high / low, gap fill (prior close), HVN / LVN, the last line of defense if your skill defines one.
 4. **Scenarios.** Two or three if-then scenarios in Fabio's terms (where a fade at value edges is valid, where
-   acceptance outside value would flip the plan, which model fits each: value-area fade, POC rejection, IVB, gap, trend
-   models, as your skill names them).
+   acceptance outside value would flip the plan, which model fits each, as your skill names them). Say whether the
+   day is set up for your skill's balanced models or its trending models, and map the day with the levels above.
 5. **No-trade conditions.** When to stay out (price in the middle of value, news, conflict between bias and location).
 
 ## Reply with ONLY this JSON

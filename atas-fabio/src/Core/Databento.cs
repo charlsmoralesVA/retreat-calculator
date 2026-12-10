@@ -127,7 +127,8 @@ namespace FabioOrderflow.Core
     /// Turns the trades of all contracts of one product into one continuous front-month stream, in exchange time.
     ///  * Front month for trading date D = the outright with the most volume on D-1 (CME trading date: the session that
     ///    opens at 18:00 New York belongs to the next day). The first trading date only measures volume.
-    ///  * Rolls go forward only: a contract that was the front once and was replaced never comes back.
+    ///  * Rolls go forward only: a contract that was the front once and was replaced never comes back, and a contract of an
+    ///    earlier delivery month than the front is never chosen.
     ///  * Roll offset = last price of the new contract - last price of the old contract on D-1, both from the same day's
     ///    trades. With a single-contract feed (e.g. a continuous symbol) the offset falls back to the price gap between the
     ///    two contracts' consecutive trades, which includes the market's move in between: a warning is recorded.
@@ -157,6 +158,18 @@ namespace FabioOrderflow.Core
         /// last contract). Ignored once a front month is set.
         /// </summary>
         public void Seed(string symbol) { if (_front == null && !string.IsNullOrEmpty(symbol)) _front = symbol; }
+
+        /// <summary>
+        /// Live feeds: the seeded contract is not offered any more (expired): follow `symbol` from now on, with no roll
+        /// event (there is no same-day price to measure an offset from). The old contract is never chosen again.
+        /// </summary>
+        public void Reseed(string symbol)
+        {
+            if (string.IsNullOrEmpty(symbol) || symbol == _front) return;
+            if (_front != null) _retired.Add(_front);
+            _front = symbol;
+            _lastEmittedPrice = 0;
+        }
 
         /// <summary>
         /// Live feeds: with no front month yet, take the leading outright of the current day once it has traded this many
@@ -194,12 +207,24 @@ namespace FabioOrderflow.Core
             return new Tick { Time = local, Price = t.Price, Volume = t.Size, Aggressor = t.Aggressor };
         }
 
+        /// <summary>
+        /// An earlier delivery month than the current front (e.g. NQZ6 when the front is NQH7): never chosen, so a start
+        /// seeded on the new contract (the history rolled 8 days before expiry) does not flip back to the expiring one on a
+        /// day it still traded more. Symbols that are not a contract month are not compared.
+        /// </summary>
+        private bool BeforeFront(string sym, DateTime td)
+        {
+            if (_front == null || sym == _front) return false;
+            int? m = HistoryMerge.ContractMonth(sym, td), f = HistoryMerge.ContractMonth(_front, td);
+            return m.HasValue && f.HasValue && m.Value < f.Value;
+        }
+
         private RollEvent ChooseFront(DateTime td)
         {
             if (_prevVol == null || _prevVol.Count == 0) return null;
             string best = null; decimal bestV = -1;
             foreach (var kv in _prevVol)
-                if (!_retired.Contains(kv.Key) && kv.Value > bestV) { best = kv.Key; bestV = kv.Value; }
+                if (!_retired.Contains(kv.Key) && !BeforeFront(kv.Key, td) && kv.Value > bestV) { best = kv.Key; bestV = kv.Value; }
             if (best == null) return null;
             if (_front == null) { _front = best; return null; }
             if (best == _front) return null;
@@ -210,9 +235,14 @@ namespace FabioOrderflow.Core
                 r = new RollEvent { TradingDate = td, OldSymbol = _front, NewSymbol = best, Offset = newLast - oldLast, Method = "same-day-last-prices" };
             else
             {
-                decimal guess = _prevLast.TryGetValue(best, out newLast) ? newLast - _lastEmittedPrice : 0;
-                r = new RollEvent { TradingDate = td, OldSymbol = _front, NewSymbol = best, Offset = guess, Method = "price-gap" };
-                Warnings.Add(string.Format(CultureInfo.InvariantCulture, "{0:yyyy-MM-dd} roll {1} -> {2}: the old contract has no trades that day, offset estimated from the price gap", td, _front, best));
+                // nothing emitted on the old contract yet (a live start on it): there is no price to measure a gap from
+                newLast = 0;
+                bool known = _lastEmittedPrice > 0 && _prevLast.TryGetValue(best, out newLast);
+                decimal guess = known ? newLast - _lastEmittedPrice : 0;
+                r = new RollEvent { TradingDate = td, OldSymbol = _front, NewSymbol = best, Offset = guess, Method = known ? "price-gap" : "unknown" };
+                Warnings.Add(string.Format(CultureInfo.InvariantCulture, known
+                    ? "{0:yyyy-MM-dd} roll {1} -> {2}: the old contract has no trades that day, offset estimated from the price gap"
+                    : "{0:yyyy-MM-dd} roll {1} -> {2}: no price of the old contract to measure the offset; older bars are not moved", td, _front, best));
             }
             _retired.Add(_front);
             _front = best;

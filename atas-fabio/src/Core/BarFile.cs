@@ -15,6 +15,12 @@ namespace FabioOrderflow.Core
         public string OldSymbol, NewSymbol;
         public decimal Offset;
         public string Method = "";      // how the offset was measured
+        /// <summary>
+        /// Exchange time the new contract starts at, when the switch is not at a trading-date boundary (a live cache
+        /// moved to the history's contract on a restart in the middle of a trading day): the candles before it are on the
+        /// old contract. Unset: every candle of a trading date before TradingDate is (the importer's and the stitcher's rolls).
+        /// </summary>
+        public DateTime? From;
     }
 
     public sealed class BarFileHeader
@@ -87,7 +93,7 @@ namespace FabioOrderflow.Core
 
             public void WriteRoll(RollEvent r)
             {
-                _w.WriteLine(string.Format(Inv, "R,{0:yyyy-MM-dd},{1},{2},{3},{4}", r.TradingDate, Clean(r.OldSymbol), Clean(r.NewSymbol), r.Offset, Clean(r.Method)));
+                _w.WriteLine(RollLine(r));
             }
 
             public void Write(BarRecord rec)
@@ -111,7 +117,8 @@ namespace FabioOrderflow.Core
 
         public static string RollLine(RollEvent r)
         {
-            return string.Format(Inv, "R,{0:yyyy-MM-dd},{1},{2},{3},{4}", r.TradingDate, Clean(r.OldSymbol), Clean(r.NewSymbol), r.Offset, Clean(r.Method));
+            return string.Format(Inv, "R,{0:yyyy-MM-dd},{1},{2},{3},{4}", r.TradingDate, Clean(r.OldSymbol), Clean(r.NewSymbol), r.Offset, Clean(r.Method))
+                   + (r.From.HasValue ? "," + r.From.Value.ToString("yyyy-MM-ddTHH:mm:ss", Inv) : "");
         }
 
         /// <summary>One bar as a bar-file line.</summary>
@@ -204,7 +211,8 @@ namespace FabioOrderflow.Core
                     yield return new RollEvent
                     {
                         TradingDate = DateTime.ParseExact(f[1], "yyyy-MM-dd", Inv), OldSymbol = f[2], NewSymbol = f[3],
-                        Offset = decimal.Parse(f[4], Inv), Method = f.Length > 5 ? f[5] : ""
+                        Offset = decimal.Parse(f[4], Inv), Method = f.Length > 5 ? f[5] : "",
+                        From = f.Length > 6 && f[6].Length > 0 ? DateTime.ParseExact(f[6], "yyyy-MM-ddTHH:mm:ss", Inv) : (DateTime?)null
                     };
                 }
                 else if (line[0] == 'B') yield return ParseBar(line, h.TickSize, lineNo);
@@ -277,14 +285,15 @@ namespace FabioOrderflow.Core
                 recs.Add(rec);
             }
 
-            // back-adjust: a bar traded before roll k gets the sum of the offsets of rolls k..last
-            var rolls = s.Rolls.OrderBy(x => x.TradingDate).ToList();
+            // back-adjust: a bar traded before roll k gets the sum of the offsets of rolls k..last (before = an earlier
+            // trading date, or before the roll's From time when it has one)
+            var rolls = s.Rolls.OrderBy(x => x.TradingDate).ThenBy(x => x.From ?? DateTime.MinValue).ToList();
             decimal tick = s.Header.TickSize;
             int ri = 0; decimal pending = rolls.Sum(x => x.Offset);
             foreach (var rec in recs)
             {
                 DateTime td = TradingDate(rec.Bar.Time);
-                while (ri < rolls.Count && td >= rolls[ri].TradingDate) { pending -= rolls[ri].Offset; ri++; }
+                while (ri < rolls.Count && (rolls[ri].From.HasValue ? rec.Bar.Time >= rolls[ri].From.Value : td >= rolls[ri].TradingDate)) { pending -= rolls[ri].Offset; ri++; }
                 if (pending != 0)
                 {
                     decimal adj = Math.Round(pending / tick) * tick;

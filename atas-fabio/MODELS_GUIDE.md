@@ -31,8 +31,15 @@
   a statistical target (`IvbTargetExt`, 1 IB range). SKILL.md states the two models and the ~65-70% target but not the
   sizes: set both from the chapter. **VolumeLedge**: the edge of a volume shelf in the prior profile (reading Assumed).
   The older guess is now called "IVB retest (provisional)".
-- Every model SKILL.md names now has a version in the engine; all are off until backtested and checked. They live in `brain/04_models_and_entries.md` and
+- Every set-up model SKILL.md names has a version in the engine; all are off until backtested and checked. They live in `brain/04_models_and_entries.md` and
   `brain/03_order_flow_tools.md`, which only the Mac can read.
+- **Not in the engine yet** (December 2026 QA, against the skill's list of topics): retreat and passover zones, the
+  trigger-point entry, strong vs weak reaction at the area, the volume + price combined set-up, mean reversion inside
+  the range (deep charts), and for the pre-market plan asymmetric bias days and the balanced / P / V pre-market profile
+  shapes. Laya's instructions name each one, so she reads them from the skill on the tape. **Next job on the Mac:** read
+  each one's section; where the chapter gives mechanical rules, add it here as a model (switched off, in `model_watch`
+  like the others), the pre-market ones as fields of `market_map`; where it is a discretionary read, leave it to Laya
+  and say so in this list.
 
 ## Rules for each model
 1. **Take the rules from the skill, not from memory.** Use `Grep` on the chapter for the model's name, read that

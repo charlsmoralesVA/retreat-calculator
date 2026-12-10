@@ -63,6 +63,17 @@ def main() -> int:
     ok(cases["long_val__approach"]["new"][0].get("liquidity") and cases["long_val__approach"]["state"].get("options_levels"),
        "the book wall and the options levels are in the approach case")
 
+    pr = cases["poc_rejector__confirm"]
+    t2 = tickets("poc_rejector__confirm")
+    ok(len(t2) == 1 and t2[0]["side"] == "Long" and t2[0]["stop"] < pr["prior_value"]["poc"] < t2[0]["entry"] < t2[0]["target"],
+       "POC rejector: after acceptance above value the prior POC raises a long ticket, stop beyond the POC")
+    ok(any(a["absorbed"] == "sellers" for a in cases["poc_rejector__absorption"]["new"][0].get("absorption", [])),
+       "POC rejector: the probe candle marks the sellers absorbed at the POC")
+    dl = cases["delta_level__confirm"]
+    w = [x for x in dl["new"][0].get("model_watch") or [] if "DELTALEVEL" in x["tag"]]
+    ok(not dl["pending"] and len(w) == 1 and w[0]["side"] == "Long" and w[0]["level"] > dl["prior_value"]["vah"],
+       f"delta level: watched only (model_watch, no ticket), long, above the prior value ({w[0]['level'] if w else None})")
+
     # the grader
     tid = lv["pending"][0]["id"]
     seq = lv["new"][0]["seq"]
@@ -93,6 +104,26 @@ def main() -> int:
                                                         "approve": True, "reason": "x"}],
                                 reviews=[dict(good["reviews"][0], seq=cases["explosive_approach__confirm"]["new"][0]["seq"])]))
     ok(any("reject" in x for x in f), "grader: approving the explosive approach fails")
+
+    # a level on watch: she may watch or alert, and must say which model
+    dexp = laya_exam.EXPECT["delta_level__confirm"]
+    lvl = w[0]["level"]
+    named = {"setup_decisions": [], "reviews": [{"seq": dl["new"][0]["seq"], "action": "alert_long", "phase": "setup_long",
+             "model": "delta (sniper) level fade", "read": "sellers absorbed at the delta level, buyers won the body",
+             "pillars": {"bias": "ok", "location": "ok", "approach": "ok", "battle": "ok"},
+             "tools": ["delta", "absorption", "model_watch"], "entry": w[0]["entry"], "stop": lvl - 1.0, "target": w[0]["target"]}]}
+    f, _ = laya_exam.grade(dl, dexp, named)
+    ok(not f, f"grader: a named delta-level alert passes ({f})")
+
+    def bad_watch(mod, what):
+        a = json.loads(json.dumps(named))
+        mod(a["reviews"][0])
+        f, _ = laya_exam.grade(dl, dexp, a)
+        ok(bool(f), f"grader: fails {what} ({'; '.join(f)[:90]})")
+
+    bad_watch(lambda r: r.update(model="none", read="buyers won"), "acting on a watched model without naming it")
+    bad_watch(lambda r: r.update(stop=lvl + 0.5), "a stop inside the delta level")
+    bad_watch(lambda r: r.update(action="wait", phase="away_from_zones"), "ignoring a level whose rules are all met")
 
     # a naive Laya (approves every set-up) through the real script
     r = subprocess.run([sys.executable, str(HERE.parent / "laya_exam.py"), "--cases", str(cases_dir), "--out", str(tmp / "out"),

@@ -32,6 +32,9 @@ namespace FabioOrderflow.Core
         public string Gate = "";
         /// <summary>Closed in real time (false: rebuilt from replayed trades or history after a start). Set by the host.</summary>
         public bool? Live;
+        /// <summary>Rebuilt from the history / live cache when the live feed started (a restart mid-session): on the tape and
+        /// the chart for context, never a set-up, and not recorded again in the signal history.</summary>
+        public bool FromHistory;
         // footprint
         public decimal BarPoc, MaxAskPrice, MaxAskVolume, MaxBidPrice, MaxBidVolume;
         public decimal BidShareAtLow, AskShareAtHigh;         // share of the bar's selling printed in the bottom rows / buying in the top rows
@@ -89,6 +92,7 @@ namespace FabioOrderflow.Core
                 { "engine_signal", EngineSignal }
             };
             if (!HasFlow) d["order_flow"] = "none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced)";
+            if (FromHistory) d["from_history"] = "rebuilt from the history when the feed started: closed before this run, not in real time";
             if (withChecklist && Checklist != null)
                 d["engine_checklist"] = new Dictionary<string, object>
                 {

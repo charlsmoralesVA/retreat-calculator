@@ -33,11 +33,38 @@ Settings live in `laya.env` (your copy, never overwritten by updates): `LAYA_PRO
 5. Double-click **Laya**. The dashboard opens at http://localhost:8770 on live NQ.
 6. In the cash session: QA page > **Chart accuracy**. Every line must be `ok` (or `skip` with its reason, for checks
    that need a full session loaded first: run it again after the first hour). A `FAIL` names the tool and the candle.
-7. QA page > **Laya's exam** (about 2 minutes; it uses your Claude plan). It should end `PASSED 12 of 12`. A `FAIL`
+7. QA page > **Laya's exam** (about 2 minutes; it uses your Claude plan). It should end `PASSED 15 of 15`. A `FAIL`
    shows what Fabio's rule required and what Laya answered.
+8. Look at the feed badge at the top of the dashboard. **Green** `IB NQH7 live · <1 s` is the market. **Amber** means
+   not yet: `catching up`, `no trades for N s` (normal in the daily CME break, 17:00-18:00 ET), `TEST FEED, not a
+   market` (a stand-in, never trade it) or `SYNTHETIC HISTORY` (the levels come from made-up candles: delete
+   `data/NQ.ib.bars.gz` and run `./setup-ib.sh`). **Red** shows IB's error message.
+
+**A paper account** (IB Gateway port 4002) gets CME data only when your live account shares its subscriptions with it
+(Client Portal: Settings > Account Settings > Paper Trading Account > share real-time market data). Set
+`LAYA_IB_PORT=4002` in `laya.env` to use it. The readiness check reminds you.
+
+**The Mac during the session:** plugged in, lid open (macOS sleeps on battery or with the lid closed, and the feed stops
+with it), and the clock set automatically (candles close on the Mac's clock). The readiness check checks the clock.
 
 If IB Gateway restarts or the connection drops, the feed reconnects by itself (and fills the gap from IB's trade
 history). If Laya's reader stops, the dashboard restarts it; if the whole service stops, pm2 restarts it.
+After a restart in the middle of the session, today's candles so far come back on the tape and the chart (marked
+`history`: they closed before the restart, so Laya reads them as context, not as new signals).
+
+## The quarterly roll (now: NQZ6 to NQH7)
+
+NQ expires on the third Friday of March, June, September and December. The history follows the **8-day rule** (the
+nearest contract until 8 days before its expiry), so **NQH7 is the front month from the 11 December 2026 session**
+(starting 18:00 ET on 10 December; NQZ6 expires 18 December). The live feed streams both contracts and switches at a
+session start once the new one trades more. Nothing to do:
+
+- `./laya-doctor.sh` says which contract is the front and when the next one takes over.
+- The older candles are moved onto the new contract's prices (back-adjusted), so the levels and the value ladder stay
+  comparable. The live cache keeps the prices that traded; the switch is recorded in it with its exact time.
+- The feed badge shows the contract Laya reads. On roll day the tape may still show yesterday's candles at the old
+  contract's prices next to today's: `./laya-service.sh restart` rebuilds today's tape and chart on the new contract.
+- Laya trades the front month only: set up your orders on the contract the badge shows.
 
 ## Every day
 

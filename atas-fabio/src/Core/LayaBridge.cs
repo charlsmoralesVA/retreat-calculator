@@ -313,7 +313,11 @@ namespace FabioOrderflow.Core
         public Dictionary<string, object> Plan { get { lock (_lock) return _plan; } }
 
         // ------------------------------------------------------------------ candles (Laya's candle-by-candle review)
-        public void PublishCandle(CandleCard c)
+        public void PublishCandle(CandleCard c) { PublishCandle(c, true); }
+
+        /// <summary>record = false: a candle rebuilt from history at start (on the tape and the chart only; the signal
+        /// history recorded it when it closed, or it predates this run).</summary>
+        public void PublishCandle(CandleCard c, bool record)
         {
             lock (_lock)
             {
@@ -324,7 +328,7 @@ namespace FabioOrderflow.Core
                 if (i >= 0) _cards[i] = c; else _cards.Add(c);
                 while (_cards.Count > MaxCandles) _cards.RemoveAt(0);
                 ExpireLocked(DateTime.UtcNow);
-                if (History != null) History.OnCandle(c, DateTime.UtcNow);
+                if (record && History != null) History.OnCandle(c, DateTime.UtcNow);
                 Monitor.PulseAll(_lock);
             }
         }

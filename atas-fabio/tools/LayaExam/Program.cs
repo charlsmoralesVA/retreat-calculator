@@ -214,6 +214,76 @@ namespace FabioOrderflow.LayaExam
             return list;
         }
 
+        /// <summary>Two closes above the prior VAH (accepted above), sellers struggle lower without closing back inside, then
+        /// a fast probe to the prior POC: sellers absorbed there (big sells, close back above the VAH), buyers win in the
+        /// body. The engine's POC-as-rejector long (the zone is armed while the last closes stay outside value).</summary>
+        static List<Step> PocRejector(ProfileStats prior, DateTime day)
+        {
+            var list = new List<Step>();
+            decimal vah = prior.Vah, poc = prior.Poc, o = vah + 3.0m;
+            int n = 0;
+            for (int i = 0; i < 2; i++, n++)
+            {
+                decimal c = o + 0.5m;
+                list.Add(S(Synth.B(Synth.Open(day, n), o, c + 0.5m, o - 0.5m, c, 1000, 80)));
+                o = c;
+            }
+            for (int m = 0; m < 6; m++, n++)                  // vah + 4 down to vah + 1, every close above the VAH
+            {
+                decimal bo = o - 0.5m * m, c = bo - 0.5m;
+                list.Add(S(Synth.B(Synth.Open(day, n), bo, bo + 0.25m, c - 0.25m, c, 1000, -110), m == 5 ? "approach" : null));
+            }
+            decimal at = o - 3.0m;
+            var abs = S(Synth.B(Synth.Open(day, n++), at, at + 0.25m, poc - 0.5m, at - 0.5m, 1800, -420), "absorption", 0.6m);
+            Big(abs, new object[] { poc - 0.25m, 95m, "A" }, new object[] { poc, 80m, "A" }, new object[] { poc - 0.5m, 70m, "A" });
+            list.Add(abs);
+            var conf = S(Synth.B(Synth.Open(day, n++), abs.Bar.Close, at + 1.75m, abs.Bar.Close - 0.25m, at + 1.5m, 1300, 260), "confirm");
+            Big(conf, new object[] { at + 0.5m, 85m, "B" }, new object[] { at + 1.0m, 75m, "B" });
+            list.Add(conf);
+            list.Add(S(Synth.B(Synth.Open(day, n), conf.Bar.Close, conf.Bar.Close + 0.5m, conf.Bar.Close - 0.25m, conf.Bar.Close + 0.25m, 800, 40)));
+            return list;
+        }
+
+        /// <summary>Accepted above the prior value; early on sellers hit the morning low hard and were bought back (the most
+        /// significant aggression outside today's value: a delta level); the day balances above it; price struggles back to
+        /// it, sellers absorbed, buyers win. Delta levels are watched, not traded, by default: the set-up is in model_watch.</summary>
+        static List<Step> DeltaLevelLong(ProfileStats prior, DateTime day)
+        {
+            var list = new List<Step>();
+            decimal vah = prior.Vah, x = vah + 3.0m, o = vah + 6.0m;
+            int n = 0;
+            for (int i = 0; i < 2; i++, n++)
+            {
+                decimal c = o + (i == 0 ? 0.25m : -0.25m);
+                list.Add(S(Synth.B(Synth.Open(day, n), o, Math.Max(o, c) + 0.5m, Math.Min(o, c) - 0.5m, c, 1000, i == 0 ? 70 : -70)));
+                o = c;
+            }
+            var spike = S(Synth.B(Synth.Open(day, n++), o, o + 0.25m, x, o - 0.25m, 2200, -500), null, 0.6m);
+            Big(spike, new object[] { x, 120m, "A" }, new object[] { x + 0.25m, 90m, "A" });
+            list.Add(spike);
+            o = spike.Bar.Close;
+            foreach (var r in new[] { 6.5m, 7.25m, 6.75m, 7.5m, 6.25m, 7.0m, 6.5m, 7.75m, 7.0m, 6.25m, 6.75m, 7.5m, 6.5m, 7.25m, 6.75m, 7.0m, 6.25m, 6.75m, 6.5m })
+            {
+                decimal c = vah + r;
+                list.Add(S(Synth.B(Synth.Open(day, n++), o, Math.Max(o, c) + 0.5m, Math.Min(o, c) - 0.5m, c, 1000, Math.Sign(c - o) * 70)));
+                o = c;
+            }
+            for (int m = 0; m < 6; m++, n++)                  // a struggle back down to the level
+            {
+                decimal bo = o - 0.5m * m, c = bo - 0.5m;
+                list.Add(S(Synth.B(Synth.Open(day, n), bo, bo + 0.25m, c - 0.25m, c, 1000, -110), m == 5 ? "approach" : null));
+            }
+            decimal at = o - 3.0m;
+            var abs = S(Synth.B(Synth.Open(day, n++), at, at + 0.75m, x - 0.5m, at + 0.5m, 1500, -300), "absorption", 0.6m);
+            Big(abs, new object[] { x - 0.25m, 95m, "A" }, new object[] { x, 80m, "A" }, new object[] { x - 0.5m, 70m, "A" });
+            list.Add(abs);
+            var conf = S(Synth.B(Synth.Open(day, n++), abs.Bar.Close, at + 2.25m, abs.Bar.Close - 0.25m, at + 2.0m, 1200, 200), "confirm");
+            Big(conf, new object[] { at + 1.0m, 85m, "B" }, new object[] { at + 1.5m, 70m, "B" });
+            list.Add(conf);
+            list.Add(S(Synth.B(Synth.Open(day, n), conf.Bar.Close, conf.Bar.Close + 0.5m, conf.Bar.Close - 0.25m, conf.Bar.Close + 0.25m, 800, 40)));
+            return list;
+        }
+
         /// <summary>Into the VAL, then the sellers WIN: heavy selling breaks the level and price closes on the low, far below.</summary>
         static List<Step> SellersWin(ProfileStats prior, DateTime day)
         {
@@ -245,6 +315,10 @@ namespace FabioOrderflow.LayaExam
                                Centers = Rising, Build = (p, d) => LongAtVal(p, d, bearish: true) },
                 new Scenario { Name = "sellers_win", About = "Heavy selling at the VAL that gets a RESULT: the level breaks and price closes on the low far below it.",
                                Centers = Rising, Build = SellersWin },
+                new Scenario { Name = "poc_rejector", About = "Value rising; price accepted above the prior value area, then a fast probe back to the prior POC: sellers absorbed there, buyers win in the body (the POC as a rejector after acceptance outside value).",
+                               Centers = Rising, Build = PocRejector },
+                new Scenario { Name = "delta_level", About = "Value rising, price accepted above the prior value and balancing; the morning low is a delta (sniper) level where sellers hit hard and were bought; a struggle back to it, sellers absorbed, buyers win. Delta levels are watched by the engine (model_watch), not traded.",
+                               Centers = Rising, Build = DeltaLevelLong },
             };
         }
 

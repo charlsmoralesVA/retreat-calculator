@@ -20,6 +20,9 @@ What it checks (each line says ok / FAIL / skip, with how many candles or prices
   absorption    every absorption mark sits on its candle's range at a trade zone; the delta was against the zone
   heatmap       every 1-second book column: bids below offers, sorted, positive sizes, last price inside the book
   bubbles       every big trade lies inside the candle it printed in, with a known aggressor side
+  levels        (laya/verify_levels.py) the levels Laya trades from, recomputed from fabio-live's own bar files: prior
+                session value, value ladder, 3-month composition, bias, overnight / London, location, delta and swing
+                levels, prior-session HVN / LVN, zones
 Exit code 0 = nothing failed. Reads only.
 """
 import argparse
@@ -31,6 +34,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 EPS = 0.006            # the engine rounds to 2 decimals
 results = []
 
@@ -126,6 +130,11 @@ def check_source(state, live, product):
         res("ok", "data source", f"{src}, {feed.get('contract') or (live or {}).get('contract') or ins}, real time")
     if product and ins and not ins.upper().startswith(product.upper().lstrip("M")[:2]):
         res("FAIL", "instrument", f"bridge reads {ins}, settings say {product}")
+    if feed.get("history_synthetic"):                     # the prior sessions under the levels are made-up candles
+        res("FAIL", "history source", f"the history file is synthetic ({feed.get('history_source') or '?'}): the levels are not the "
+                                      "market's; refresh it (ib_history.py) or set LAYA_HISTORY to a real file")
+    elif feed.get("history_source"):
+        res("ok", "history source", f"{feed.get('history_source')} (not synthetic)")
     ol = state.get("options_levels")
     if not ol or not ol.get("levels"):
         res("skip", "gamma", "no options levels on the bridge (FlashAlpha key not set, or none entered): nothing drawn")
@@ -501,6 +510,11 @@ def main() -> int:
     check_card_bigs(cards)
     check_heat(live)
     check_bubbles(live, cards)
+    try:                                   # the levels Laya trades from, from the bar files themselves
+        from verify_levels import check_levels
+        check_levels(state, res, find_nodes)
+    except Exception as e:  # noqa: BLE001
+        res("FAIL", "levels", f"the level check stopped: {type(e).__name__}: {e}")
     res("ok" if len(cards) >= 63 else "skip", "EMA 9 / 21", f"from {len(cards)} closed candles on the bridge (drawn after 27 / 63 candles of warm-up)")
     fails = [r for r in results if r[0] == "FAIL"]
     print()

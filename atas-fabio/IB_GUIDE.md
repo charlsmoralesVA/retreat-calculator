@@ -197,9 +197,15 @@ trade.
 - Candles recorded live by fabio-live (`data/live/ES.live.bars`) have the real footprint and delta and take
   precedence. After a few weeks of running, your recent history is fully real.
 - If you own `data/ES.bars.gz` (a Databento trade history import), it is used instead.
-- Rolls: the front month is the nearest contract until 8 days before expiry. Older bars are shifted by the measured
-  spread.
+- Rolls: the front month is the nearest contract until 8 days before expiry (NQZ6 to NQH7 from the 11 December 2026
+  session). Older bars are shifted by the measured spread. A roll only ever moves forward, to the later contract: a
+  quiet session on the new one never sends the history back to the old one. The live cache records each switch with
+  its exact time (`R` line: from, to, spread), so a restart puts every candle on the same contract's prices.
 - After a restart, the feed replays up to the last 30 minutes of trades from IB, so the forming candle is not lost.
+- After a restart in the middle of the session, today's candles so far are rebuilt from the history and come back on
+  the tape and the chart, marked `history`. Laya reads them as context: they closed before the restart.
+- The feed badge turns amber with `SYNTHETIC HISTORY` if the history file is made-up practice data (the levels would not
+  be the market's). Delete `data/NQ.ib.bars.gz` and run `./setup-ib.sh` to download the real one.
 
 ## IB's rules to know
 
@@ -223,7 +229,12 @@ trade.
 ## Checks
 
 ```bash
-~/laya-venv/bin/python laya/ib_live.py --check --product NQ   # IB Gateway, the contract, trades, quotes and depth for 15 s
+./laya-doctor.sh                          # everything, including IB: while Laya runs it reads her feed's status
+                                          # (no second IB connection); otherwise it runs the check below
+~/laya-venv/bin/python laya/ib_live.py --check --product NQ --client-id 33   # IB Gateway, the contract, trades,
+                                          # quotes and depth for 15 s (33: never the running feed's own id, 31)
+python3 laya/verify_chart.py              # during the session: the chart and every level against IB's own data
+python3 laya/verify_levels.py             # every level Laya trades from, recomputed from the bar files
 python3 laya/tests/test_ib_feeder.py      # the feeder against a simulated IB (classifier, replay, book, failures)
 python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /live heatmap, Laya reads (~2 min)
 ```
@@ -238,6 +249,11 @@ python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /
 | Data stops when you open the IBKR app | one market-data session per username (see above) |
 | Badge says "catching up" | the replay since the last candle is running |
 | "no trades for N s" | the market is closed (CME: Sunday 18:00 to Friday 17:00 New York, break 17:00–18:00) |
+| `client id is already in use` (326) | something else uses id 31 (a second copy of Laya, or a check run with the default id). Stop it, or give the check `--client-id 33` |
+| Paper account (4002): no data | share the live account's market data with the paper account (Client Portal: Settings > Account Settings > Paper Trading Account) |
+| Badge says `TEST FEED, not a market` | a stand-in feed is running (tests or practice). Restart with `./start-laya.sh --ib` |
+| Badge says `SYNTHETIC HISTORY` | delete `data/NQ.ib.bars.gz` and run `./setup-ib.sh` |
+| On roll day the tape shows yesterday at the old contract's prices | `./laya-service.sh restart` rebuilds today on the new contract |
 
 ## Switching engine models on (after a backtest)
 
