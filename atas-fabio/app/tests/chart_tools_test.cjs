@@ -64,7 +64,7 @@ const setups = [
   { id: 'T1', created_utc: '2026-12-09T15:05:00Z', status: 'approved', reason: 'sellers absorbed at VAL, buyers won the body', outcome: '', setup: { side: 'Long', tag: 'ZoneReaction VAL', model: 'ZoneReaction', entry: 100.5, stop: 99.25, target: 103, rr: 2 } },
   { id: 'T2', created_utc: '2026-12-09T15:15:00Z', status: 'rejected', reason: 'buyers exploded into VAH: no effort, no trade', outcome: '', setup: { side: 'Short', tag: 'ZoneReaction VAH', model: 'ZoneReaction', entry: 101, stop: 102, target: 99, rr: 2 } },
 ];
-const sc = { name: 'rth', ib: true };
+const sc = { name: 'rth', ib: true, bmin: 60 };
 function liveDoc(q) {
   const eth = sc.name === 'eth', now = Date.now();
   const fTime = eth ? T(D, '18:05') : T(D, '10:30');
@@ -84,7 +84,7 @@ function liveDoc(q) {
   };
   return {
     t: now, v: Math.floor(now / 100), source: 'mock', contract: 'NQH7', live: true, last: 100.75, lag_ms: 5, tick: 0.25, heat_ms: 1000, candle_minutes: 5,
-    big_trade_min: 60, rth: !eth, market_map: mm,
+    big_trade_min: sc.bmin, big_trade_base: 60, rth: !eth, market_map: mm,
     profile: eth ? undefined : [[101.5, 50], [101.25, 80], [101, 160], [100.75, 220], [100.5, 300], [100.25, 210], [100, 120], [99.75, 40]],
     forming: { time: fTime, session: eth ? null : D, open: 100.5, high: 101, low: 100.25, close: 100.75, volume: 300, delta: 12, big_buys: 1, big_sells: 0,
                closes_in_s: closesIn, rows: [[101, 10, 20], [100.75, 30, 40], [100.5, 25, 30], [100.25, 20, 5]] },
@@ -146,7 +146,12 @@ const bridge = http.createServer((req, res) => {
     // ---- bubbles: card big trades before the live list, the live list after; one source per candle
     check(+(await attr('bubbles')) === 5 && +(await attr('bubbles-from-cards')) === 4,
           `bubbles: 4 from the candles' own big trades (before the live list) + 1 live = ${await attr('bubbles')} (${await attr('bubbles-from-cards')} from cards)`);
-    check((await attr('big-min')) === '60', `the bubble filter in use is shown (${await attr('big-min')} contracts)`);
+    check((await attr('big-min')) === '60' && (await attr('big-caption')) === 'bubbles: orders ≥ 60 contracts',
+          `the bubble filter in use is shown (${await attr('big-caption')})`);
+    sc.bmin = 75;                                     // a candle with more than 3 big trades raised the filter (Fabio's rule)
+    check(await until(async () => (await attr('big-caption')) === 'bubbles: orders ≥ 75 contracts (raised from 60 after a busy candle)', 5000),
+          `a raised filter says so (${await attr('big-caption')})`);
+    sc.bmin = 60;
 
     // ---- IB: complete -> IBH / IBL; forming -> dIBH / dIBL
     let lv = JSON.parse((await attr('levels')) || '[]'), has = l => lv.some(x => x[0] === l);

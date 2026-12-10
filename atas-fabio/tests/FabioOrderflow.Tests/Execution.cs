@@ -100,6 +100,15 @@ namespace FabioOrderflow.Tests
             var agg7 = new TickAggregator(pOff, 5);
             agg7.Add(tms(10, 5, 100m, 30, Side.Long)); agg7.Add(tms(10, 5, 100.25m, 30, Side.Long));
             T.Eq(0, agg7.Flush()[0].Bar.BigBuys, "SweepTicks = 0: every print alone (the old per-print rule)");
+
+            // the filter size each candle was read with: raised after a candle with more than 3 big trades, never mid-candle
+            var agg8 = new TickAggregator(p, 5);
+            for (int k = 0; k < 4; k++) agg8.Add(tk(10 + k * 20, 100m, p.BigTradeMin, k % 2 == 0 ? Side.Long : Side.Short));
+            var busy = agg8.Add(tk(301, 100m, 1, Side.Long));
+            T.Expect(busy.Count == 1 && busy[0].BigMin == p.BigTradeMin && busy[0].Bar.BigBuys + busy[0].Bar.BigSells == 4,
+                     "a busy candle (4 big trades) was read with the base filter");
+            var next = agg8.Flush();
+            T.Expect(next.Count == 1 && next[0].BigMin > p.BigTradeMin, "the next candle is read with the raised filter (" + (next.Count == 1 ? next[0].BigMin : 0) + ")");
         }
 
         static void TestCsv()

@@ -23,6 +23,7 @@ namespace FabioOrderflow.Core
     {
         public Bar Bar;
         public PriceLevelVol[] Levels;
+        public int BigMin;               // the big-trade filter that applied on this bar (it adapts after the bar closes)
     }
 
     /// <summary>
@@ -182,9 +183,10 @@ namespace FabioOrderflow.Core
                 Time = _start, Open = _o, High = _h, Low = _l, Close = _c,
                 Volume = _vol, Delta = _delta, BigBuys = _bigBuy, BigSells = _bigSell
             };
+            int bigMin = Big.Threshold;
             Big.Adapt(_bigBuy + _bigSell);
             _open = false;
-            return new AggBar { Bar = bar, Levels = levels };
+            return new AggBar { Bar = bar, Levels = levels, BigMin = bigMin };
         }
     }
 }

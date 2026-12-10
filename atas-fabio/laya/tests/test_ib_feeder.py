@@ -83,6 +83,16 @@ def unit_checks():
     c.quote("y", 100.0, 100.75, 1.0)
     ok(c.side("y", 100.5, 1.1) == "N", "inside a wide spread: unknown (fabio-live applies the tick rule)")
     ok(ib_live.SideClassifier().side("z", 1.0, 0) == "N", "no quote yet: unknown")
+    # time stamps: IB's second + the arrival's sub-second; one batch = one stamp, separate batches never share one
+    sec, st = 1_765_000_000, ib_live.stamp_ns
+    ok(st(sec, sec + 0.25, 7) == sec * 10**9 + 250_000_000, "stamp: IB's second + the arrival's sub-second (to the microsecond)")
+    ok(st(sec, sec + 0.25, 7) == st(sec, sec + 0.25, 7), "stamp: the prints of one batch share it")
+    late = [st(sec, sec + x, b) for b, x in ((1, 1.2), (2, 1.4), (3, 1.9))]
+    ok(len(set(late)) == 3 and late == sorted(late) and all(sec * 10**9 <= v < (sec + 1) * 10**9 for v in late),
+       "stamp: batches arriving over a second late stay apart, in order, inside IB's second")
+    early = [st(sec, sec - x, b) for b, x in ((4, 0.3), (5, 0.2))]
+    ok(len(set(early)) == 2 and early == sorted(early) and all(sec * 10**9 <= v < sec * 10**9 + 10**6 for v in early),
+       "stamp: with this clock behind IB's, batches stay apart at the start of IB's second")
     ok([ib_live.num(x) for x in (5.25, "3", -1, 0, None, float("nan"), float("inf"), "x")] == [5.25, 3.0] + [None] * 6,
        "IB's empty values (-1, 0, None, NaN) never become a price or size")
 

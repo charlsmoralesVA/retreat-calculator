@@ -1359,8 +1359,10 @@ button:disabled { opacity: .5; cursor: default }
       });
       g.globalAlpha = 1; g.textAlign = "left"; g.textBaseline = "alphabetic";
       var bmin = S.live && S.live.big_trade_min;
-      if (bmin) { g.font = "10px " + mono; g.fillStyle = C["--muted"]; g.fillText("bubbles: orders ≥ " + bmin + " contracts", 8, plotB - 6); }
-      cv.dataset.bigMin = String(bmin || "");
+      var bbase = S.live && S.live.big_trade_base;                                    // Fabio: more than ~3 a candle, raise the filter
+      var bcap = bmin ? "bubbles: orders ≥ " + bmin + " contracts" + (bbase && bmin > bbase ? " (raised from " + bbase + " after a busy candle)" : "") : "";
+      if (bcap) { g.font = "10px " + mono; g.fillStyle = C["--muted"]; g.fillText(bcap, 8, plotB - 6); }
+      cv.dataset.bigMin = String(bmin || ""); cv.dataset.bigCaption = bcap;
     }
 
     // 6. signals. The engine's set-ups: a solid triangle on the confirming candle (up for a long, under the low; down for

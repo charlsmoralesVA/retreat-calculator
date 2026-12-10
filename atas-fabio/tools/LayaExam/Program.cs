@@ -390,7 +390,7 @@ namespace FabioOrderflow.LayaExam
                 foreach (var c in closed)
                 {
                     c.Live = true;
-                    if (c.Time == s.Bar.Time) { c.BigTrades = s.Bigs ?? new List<object[]>(); c.Liquidity = s.Book; }
+                    if (c.Time == s.Bar.Time) { c.BigTrades = s.Bigs ?? new List<object[]>(); c.BigTradeMin = p.BigTradeMin; c.Liquidity = s.Book; }
                     bridge.PublishCandle(c);
                     cards.Add(c);
                 }

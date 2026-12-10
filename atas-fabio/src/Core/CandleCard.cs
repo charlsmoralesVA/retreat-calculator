@@ -61,6 +61,7 @@ namespace FabioOrderflow.Core
         public List<AbsorptionMark> Absorption = new List<AbsorptionMark>();
         /// <summary>Live only: every big trade of this candle (price, size, aggressor "B" bought at the offer / "A" sold at the bid).</summary>
         public List<object[]> BigTrades;
+        public int BigTradeMin;            // the big-trade filter (contracts) that applied on this candle, live only
 
         public Dictionary<string, object> ToJson(bool withChecklist = true)
         {
@@ -122,8 +123,11 @@ namespace FabioOrderflow.Core
                 }).ToList();
             if (Liquidity != null) d["liquidity"] = Liquidity.ToJson();
             if (BigTrades != null)
+            {
                 d["big_trades"] = BigTrades.OrderByDescending(x => (decimal)x[1]).Take(30)
                     .Select(x => (object)new List<object> { x[0], x[1], x[2] }).ToList();
+                if (BigTradeMin > 0) d["big_trade_min"] = BigTradeMin;      // the filter on this candle (raised after a busy one)
+            }
             d["absorption"] = Absorption.Select(x => (object)new Dictionary<string, object>
             {
                 { "trade_side", x.Side.ToString() }, { "absorbed", x.Side == Side.Long ? "sellers" : "buyers" },

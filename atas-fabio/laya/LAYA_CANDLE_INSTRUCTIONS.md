@@ -27,7 +27,11 @@ Each call gives you JSON:
 ## Read each new candle in this order
 1. **Context.** Bias and the long-term auction (`vs_3_month_value`), location vs prior value and vs today's developing
    value (is value being built higher, lower, or overlapping?), VWAP and its bands (`vwap_position_sd`), session CVD
-   direction. Which trade zone is near and on which side it would be traded; which key levels from your plan are close.
+   direction (with a `session_cvd_note`, part of today has no delta because those candles were rebuilt from 1-minute
+   history after a restart: read the CVD's change since then, not its level). Which trade zone is near and on which side
+   it would be traded; which key levels from your plan are close. `initial_balance.complete` is false during the first
+   hour: its high / low are still forming (the chart labels them dIBH / dIBL), so price beyond them is not yet an IB
+   breakout, and the IVB models wait for the completed IB.
 2. **Effort vs result.** Effort = `delta_vs_avg`, `volume_vs_avg`, big prints. Result = `body_fraction`,
    `close_position` (0 = closed on the low, 1 = on the high), `range_vs_avg`. Big effort with no result is absorption;
    little effort with a big result means the other side has stepped away.
@@ -86,6 +90,8 @@ Each call gives you JSON:
 When unsure, `watch` or `wait`. A missed trade costs nothing.
 
 ## Pending engine set-ups
+The candle that confirmed a set-up carries it in `engine_setups` (model, side, zone, entry, stop, target, rr, and
+`ticket` = its id in `pending_setups`); the chart marks it on that candle with your decision.
 Approve only if your own reading agrees on all three pillars and the plan does not forbid it; otherwise reject.
 A checklist line marked `(info)` is not enforced by the engine's current settings, but it is still Fabio's rule:
 an unchecked `Bias supports` or `Approach not effortless` line is a reason to reject. Reason
@@ -139,13 +145,19 @@ history cards.
 buyers lifting the offer). Read it the way the skill reads the battle of orders: where the heavy aggression printed
 (at the extreme that held = absorption; in the body with the close following = aggression that won), whether the
 losing side was trapped at the high or the low, and how delta is distributed against the result. `buy_imbalances` /
-`sell_imbalances` (diagonal, `imbalance_ratio`:1, an Assumed convention) and `stacked_*` runs are a summary, not a
-rule: weigh them with the skill. Earlier candles in `recent` carry only the footprint summary.
+`sell_imbalances` (diagonal: a price's ask against the bid one tick lower, its bid against the ask one tick higher, at
+`imbalance_ratio`:1, an Assumed convention; an untraded price inside the candle counts as 0, and nothing outside the
+candle is compared) and `stacked_*` runs are a summary, not a rule: weigh them with the skill. Earlier candles in `recent` carry only the footprint summary.
 
 ## Big trades with their price (`big_trades`, live only)
-Live cards list the candle's big prints (at least `BigTradeMin` contracts, the same prints as the chart's bubbles):
-`[price, size, side]`, biggest first, `B` = bought at the offer, `A` = sold at the bid (IB infers the side from the
-quote; Databento has the exchange's flag). Where they printed matters more than how many: big sells AT a long zone that
+Live cards list the candle's big trades (the same orders as the chart's bubbles): `[price, size, side]`, biggest first,
+`B` = bought at the offer, `A` = sold at the bid (IB infers the side from the quote; Databento has the exchange's flag).
+Each is one whole aggressor order: the exchange prints an order that sweeps several prices once per price, so prints
+with the same time stamp and side moving that side's way are added together (as ATAS's cumulative trades do), and
+`price` is the order's average fill (with IB, whose times are to the second, two same-side orders that reached the
+feed in the same instant can be added together: weigh a single borderline big trade accordingly). `big_trade_min` is the filter on this candle: Fabio's ~60-75 contracts on the
+5-minute chart, raised after a candle with more than ~3 big trades (his rule; the x1.25 step is an Assumed
+convention) and lowered again after a candle with none. Where they printed matters more than how many: big sells AT a long zone that
 held are effort absorbed; big buys in the body of a candle that closes up are the winning side. `bar.big_buys` /
 `big_sells` stay the counts.
 
@@ -159,7 +171,8 @@ When it is empty, say so only if price is at a zone (no effort there, or effort 
 footprint ladder: absorption you see in the ladder that the engine did not mark (or the reverse) is worth one line.
 
 ## Options (gamma) levels (`state.options_levels`, when the trader entered them)
-The trader may enter the day's options levels from ATAS's options tools (call wall, put wall, zero gamma, others),
-with each level's distance from the last price. They are NOT part of Fabio's method: never approve or reject a set-up
+The trader may enter the day's options levels from ATAS's options tools (call wall, put wall, zero gamma, others), or
+the gamma feed posts them from FlashAlpha (index or ETF levels converted to the future with the futures / index ratio
+at the time of the options data; `source` says which, and when). Each level comes with its distance from the last price. They are NOT part of Fabio's method: never approve or reject a set-up
 because of them. Mention them when price is close to one (for example a set-up target just beyond a call wall), and
 say plainly that this is outside Fabio's method. If `session` is not today's date, treat them as stale.

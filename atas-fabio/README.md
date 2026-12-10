@@ -10,19 +10,31 @@
 > scroll, wheel or + / − to zoom, drag the price scale to stretch it, double-click to come back to now. Each tool switches on
 > and off from its button (all on by default, remembered):
 > - **Heatmap**: resting bids (blue) and offers (gold) behind the candles, one column per second; brighter means more size.
-> - **Bubbles**: big trades (green bought at the offer, red sold at the bid), sized by the trade.
+> - **Bubbles**: big trades (green bought at the offer, red sold at the bid), sized by the order. Each bubble is one whole
+>   aggressor order: CME prints an order that sweeps several prices once per price, so prints with the same time stamp and
+>   side moving that side's way are added together, as ATAS's cumulative trades do. The filter (60 contracts for NQ,
+>   raised after a candle with more than 3, Fabio's rule) is written at the bottom left. After a restart the day's
+>   earlier bubbles come from the candle cards and sit at the middle of their candle.
 > - **Footprint**: bid × ask at every price inside each candle when zoomed in, with Fabio's 3:1 diagonal imbalances in bold
->   (the engine's exact rule) and the POC boxed; stacked imbalances (3+ in a row) as a bar beside the candle.
+>   (a price's ask against the bid one tick lower, its bid against the ask one tick higher; an untraded price inside the
+>   candle counts as 0; the engine's exact rule) and the POC boxed; stacked imbalances (3+ in a row) as a bar beside the candle.
 > - **Absorption**: an "A" ring where the engine found absorption at a trade zone (heavy effort, no result), the same test its
 >   set-up checklists use. Laya gets it on every candle card (`absorption`).
 > - **Volume profile**: today's profile against the right edge, live from the engine (tick by tick), with its value area and POC.
+>   Overnight it shows the last cash session's profile.
 > - **Value areas**: prior session VAH / POC / VAL (shaded), today's developing value (dVAH / dPOC / dVAL), today's HVN / LVN, the 3-month value.
 > - **VWAP ±σ**: session VWAP with its 1 and 2 standard-deviation bands.
-> - **IB · ON · London**: initial balance high / low, overnight and London high / low.
+> - **IB · ON · London**: initial balance high / low (dIBH / dIBL while the first hour is still forming), overnight and London
+>   high / low (they move with the forming candle; the overnight profile takes a candle when it closes).
 > - **Delta levels**: today's delta (sniper) levels and the last swing's delta level.
-> - **Gamma**: call wall, put wall, zero gamma from FlashAlpha, on the index of the traded future (NDX for NQ, SPX for ES); another day's levels are not drawn. Context only, not part of Fabio's method.
+> - **Gamma**: call wall, put wall, zero gamma from FlashAlpha, on the index of the traded future (NDX for NQ, SPX for ES); another day's levels are not drawn. The feed converts them with the futures / index ratio at the time of the options data and posts nothing when that ratio looks stale (outside −0.6 % to +3 %) or no futures price matches that time. Context only, not part of Fabio's method.
 > - **EMA 9 / 21**: on the cash-session candles, drawn once warmed up (27 / 63 candles). Context only: Fabio uses VWAP, not EMAs, and no engine or Laya rule reads them.
-> - **Volume · Δ**: each candle's volume (grey) and delta (colour); **CVD**: the session's cumulative delta. **Signals**: Laya's alerts ▲▼ and the engine's set-ups ◆.
+> - **Volume · Δ**: each candle's volume (grey) and delta (colour); **CVD**: the session's cumulative delta, labelled
+>   "CVD (partial)" when some of today's candles were rebuilt from 1-minute history (no delta) after a restart.
+> - **Signals**: the engine's set-ups as filled triangles (▲ long under the candle, ▼ short over it) with Laya's decision on
+>   the ticket (✓ approved, ✗ rejected, ⌛ expired, ? waiting); Laya's own alerts as outlined triangles; models on watch as
+>   dashed circles. The latest set-up and the latest alert draw their entry, stop and target; hover or click any candle
+>   for its own.
 >
 > The heatmap, bubbles and the forming candle need the live feed (IB or Databento). In practice and example mode, the chart shows the closed candles with their footprints and every level.
 > Every level of the forming candle (VWAP, bands, developing value, CVD, delta levels) comes from the engine 10 times a second.

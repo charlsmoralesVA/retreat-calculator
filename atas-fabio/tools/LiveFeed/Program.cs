@@ -577,6 +577,7 @@ namespace FabioOrderflow.LiveFeed
                         lock (_heatLock)
                             c.BigTrades = _bigs.Where(x => (decimal)x[0] >= t0 && (decimal)x[0] < t1)
                                                .Select(x => new object[] { x[1], x[2], x[3] }).ToList();
+                        if (c.Time == b.Bar.Time) c.BigTradeMin = b.BigMin;     // the filter that applied on this candle
                     }
                     _bridge.PublishCandle(c);
                 }
@@ -616,7 +617,8 @@ namespace FabioOrderflow.LiveFeed
                     { "t", UnixMs(now) }, { "source", _source }, { "contract", _feedSymbol }, { "live", _live }, { "last", _lastPx },
                     { "lag_ms", double.IsNaN(_lagMs) ? null : (object)(decimal)Math.Round(_lagMs) }, { "tick", _p.TickSize },
                     { "heat_ms", _heatMs }, { "candle_minutes", _minutes },
-                    { "big_trade_min", _agg == null ? _p.BigTradeMin : _agg.Big.Threshold }      // the filter now (60 for NQ, scaled up above 3 a candle)
+                    { "big_trade_min", _agg == null ? _p.BigTradeMin : _agg.Big.Threshold },     // the filter now (60 for NQ, scaled up above 3 a candle)
+                    { "big_trade_base", _p.BigTradeMin }
                 };
                 var bids = new List<KeyValuePair<decimal, decimal>>(); var asks = new List<KeyValuePair<decimal, decimal>>();
                 _book.CopyTo(bids, asks);

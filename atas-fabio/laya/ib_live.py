@@ -213,12 +213,21 @@ def roll_front(contracts, day: dt.date):
     return contracts[-1] if contracts else None
 
 
-def stamp_ns(ib_time, recv: float) -> int:
-    """IB stamps trades to the second; keep that second and add the sub-second part from the arrival time."""
-    s = ib_time.timestamp() if hasattr(ib_time, "timestamp") else float(ib_time)
+def stamp_ns(ib_time, recv: float, batch: int = 0) -> int:
+    """IB stamps trades to the second; keep that second and add the sub-second part from the arrival time.
+    The prints of one network batch share a stamp (an order sweeping several prices arrives together, and fabio-live
+    adds such prints up into one order); different batches never do. When the arrival falls outside IB's second
+    (more than a second late, or this clock behind IB's), the sub-second part is pinned to that edge of the second
+    plus the batch number in microseconds, so separate batches stay separate orders."""
+    s = int(ib_time.timestamp() if hasattr(ib_time, "timestamp") else float(ib_time))
     frac = recv - s
-    frac = 0.0 if frac < 0 else min(frac, 0.999)
-    return int((int(s) + frac) * 1e9)
+    if frac < 0:
+        us = batch % 1000
+    elif frac >= 0.999:
+        us = 999_000 + batch % 1000
+    else:
+        us = int(frac * 1e6)
+    return s * 1_000_000_000 + us * 1000
 
 
 def front_contracts(ib, product: str, n: int = 2):
@@ -344,8 +353,11 @@ def run(a) -> int:
     buffering = {"on": a.start is not None, "buf": []}
     last_book = {}
 
+    batches = {"n": 0}
+
     def on_ticks(tickers):
         now = time.time()
+        batches["n"] += 1                                     # one network batch: its prints share a stamp
         for t in tickers:
             c = t.contract
             sym = c.localSymbol if c is not None else ""
@@ -365,7 +377,7 @@ def run(a) -> int:
                     px, sz = num(tk.price), num(tk.size)
                     if px is None or sz is None or unreported(tk):
                         continue
-                    ev = {"e": "trade", "ts": stamp_ns(tk.time, now), "px": px, "sz": sz,
+                    ev = {"e": "trade", "ts": stamp_ns(tk.time, now, batches["n"]), "px": px, "sz": sz,
                           "side": cls.side(sym, px, now), "sym": sym}
                     if buffering["on"]:
                         buffering["buf"].append(ev)
