@@ -31,7 +31,7 @@ cd ~/retreat-calculator/atas-fabio      # wherever the project is
 | Footprint (bid x ask per price) | `trades` with the aggressor side | CME marks which side was the aggressor on every trade: `B` = buyer lifted the offer, `A` = seller hit the bid. This is exact, not estimated |
 | Delta, cumulative delta, delta at the high and low, imbalances, stacked imbalances | `trades` | from the footprint |
 | Absorption vs aggression (battle of orders) | `trades` | heavy selling at the low with price holding (and the reverse), from the footprint and the candle; the same engine as ATAS |
-| Big trades | `trades` | single prints at or above the filter (60-75 contracts on 5-minute ES). A sweep across several prices arrives as several prints, as in ATAS |
+| Big trades | `trades` | whole aggressor orders at or above the filter (60 for NQ, raised after a candle with more than 3): the prints of one order sweeping several prices share its exchange time stamp and are added up, as ATAS's cumulative trades do |
 | Volume profile, POC, VAH and VAL, value-area shift, 3-month composition | `trades` | prior sessions come from history (see below) |
 | VWAP and its bands, initial balance, overnight high and low, delta (sniper) levels | `trades` | |
 | Heatmap and order book walls (pulled vs traded through) | `mbp-10` | the top **10 price levels** each side (2.5 points on ES), refreshed every 100 ms. This covers walls near price. ATAS's heatmap shows deeper levels. Full depth would need `mbo`, which is not built yet |
@@ -46,7 +46,7 @@ cd ~/retreat-calculator/atas-fabio      # wherever the project is
 | Candle close | 0.25 s after the boundary (a short wait for trades still in flight; `--close-grace-ms`), or at the first trade of the next candle if that comes sooner. Measured in the test: 0.26-0.27 s |
 | Laya's verdict and set-up decision | about 1 s after the close (Sonnet, warm session) |
 | Laya's full read | about 3.5-5 s after the close |
-| Forming candle on the dashboard | 4 times a second (price, delta, "closes in N s") |
+| Forming candle on the dashboard | 10 times a second, on screen within about 10 ms of each update |
 
 Laya reads each **closed** candle. A Claude call per tick is not possible, so she does not read inside a forming candle.
 The engine and the dashboard see every trade.
