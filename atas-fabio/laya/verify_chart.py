@@ -557,7 +557,8 @@ def main() -> int:
         check_levels(state, res, find_nodes, cards)
     except Exception as e:  # noqa: BLE001
         res("FAIL", "levels", f"the level check stopped: {type(e).__name__}: {e}")
-    res("ok" if len(cards) >= 63 else "skip", "EMA 9 / 21", f"from {len(cards)} closed candles on the bridge (drawn after 27 / 63 candles of warm-up)")
+    res("ok" if len(cards) >= 63 else "skip", "EMA 9 / 21", f"{len(cards)} closed candles: enough to draw both (after 27 / 63). The page works them out from the closes; app/tests/desk_nq_test.cjs checks the values"
+        if len(cards) >= 63 else f"{len(cards)} closed candles: EMA 9 is drawn after 27, EMA 21 after 63")
     fails = [r for r in results if r[0] == "FAIL"]
     print()
     print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} CHECK(S) FAILED") + f"  ({sum(1 for r in results if r[0] == 'ok')} ok, "

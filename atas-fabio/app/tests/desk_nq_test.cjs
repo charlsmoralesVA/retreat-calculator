@@ -102,6 +102,22 @@ function startLive(dll, price) {
 
     check((await page.getAttribute('#dom', 'data-rows')) === L.book.a.slice(0, 10).concat(L.book.b.slice(0, 10)).map(l => l[0] + 'x' + l[1]).join(' '), `order book ladder: ${L.book.a.length} offers and ${L.book.b.length} bids with their sizes = the book now`);
 
+    // the EMAs, by their weights (each candle back counts 1 - 2/(n+1) times the one after it), not by the page's running formula
+    {
+      const closes = closed.map(c => c.bar.close).concat([f.close]), hm = closed.map(c => c.time.slice(11, 16)).concat([f.time.slice(11, 16)]);
+      const emaAt = (i, n) => { const k = 2 / (n + 1); let s = closes[0] * Math.pow(1 - k, i); for (let j = 0; j < i; j++) s += k * Math.pow(1 - k, j) * closes[i - j]; return s; };
+      const box = await page.locator('#chart').boundingBox(), times = [], off = [];
+      for (const at of [null, 0.7, 0.5, 0.3]) {
+        if (at) await page.mouse.move(box.x + box.width * at, box.y + box.height * 0.4);
+        await sleep(250);
+        const h = (await txt('#hud')).replace(/,/g, ''), got = Object.fromEntries([...h.matchAll(/(C|EMA9|EMA21) ?(\d+\.\d+)/g)].map(m => [m[1], +m[2]])), v = k => got[k], i = hm.lastIndexOf(h.slice(0, 5));
+        times.push(h.slice(0, 5));
+        if (i < 63 || !near(v('C'), closes[i]) || !(Math.abs(v('EMA9') - emaAt(i, 9)) < 0.0051) || !(Math.abs(v('EMA21') - emaAt(i, 21)) < 0.0051)) off.push([h.slice(0, 5), v('C'), closes[i], v('EMA9'), i < 0 ? '' : emaAt(i, 9), v('EMA21'), i < 0 ? '' : emaAt(i, 21)].join(' '));
+      }
+      await page.mouse.move(5, 5);
+      check(!off.length && new Set(times).size === 4, `EMA 9 and 21 on the candles of ${times.join(', ')} = worked out from the closes ${off.join(' | ')}`);
+    }
+
     // big trades: newest first, the live ones with their second, then those of the candles before, none twice
     const bigs = await page.$$eval('#bigs li', l => l.map(x => x.textContent.replace(/\s+/g, ' ').trim()));
     check(L.big_trades.length > 0 && closed.some(c => (c.big_trades || []).length), `the feed has big trades (${L.big_trades.length} live prints)`);
