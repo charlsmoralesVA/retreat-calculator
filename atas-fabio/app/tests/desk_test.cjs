@@ -26,7 +26,7 @@ const check = (ok, name) => { console.log((ok ? '  ok    ' : '  FAIL  ') + name)
     await page.goto(URL_); await page.waitForTimeout(600);
     check(errors.length === 0, `example (${scheme}): no script errors ${errors.join(' | ')}`);
     check(await page.isVisible('#exampleBanner'), `example (${scheme}): example banner shown`);
-    check((await page.evaluate(() => document.characterSet)) === 'UTF-8' && (await page.textContent('#chartMeta')).includes(' · ') && (await page.textContent('body')).includes('Δ'), `example (${scheme}): Δ, · and arrows are readable when the page is opened as a file`);
+    check((await page.evaluate(() => document.compatMode + document.characterSet)) === 'CSS1CompatUTF-8' && (await page.textContent('#chartMeta')).includes(' · ') && (await page.textContent('body')).includes('Δ'), `example (${scheme}): opened as a file it is a complete page (standards mode, Δ and · readable)`);
     check((await page.locator('#tape li.row').count()) === 14, `example (${scheme}): 14 candles in the tape`);
     check((await page.textContent('#tape')).includes('Buyers won'), `example (${scheme}): Laya's reads shown`);
     check((await page.getAttribute('#chart', 'data-candles')) === '14', `example (${scheme}): chart draws every candle`);

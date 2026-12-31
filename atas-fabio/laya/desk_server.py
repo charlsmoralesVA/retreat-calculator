@@ -396,7 +396,7 @@ def make_handler(desk: Desk, port: int):
             if path in ("/", "/index.html"):
                 try:
                     page = DESK.read_bytes()
-                    if not page[:32].lstrip().lower().startswith(b"<!doctype"):   # the app host adds this itself; here we do
+                    if not page[:32].lstrip().lower().startswith(b"<!doctype"):   # a page from an older build
                         page = b'<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n' + page
                     return self._send(200, page, "text/html")
                 except OSError:
