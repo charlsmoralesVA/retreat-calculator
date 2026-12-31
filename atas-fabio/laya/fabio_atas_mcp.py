@@ -23,10 +23,14 @@ Settings (environment variables):
 """
 import json
 import os
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cards import for_laya, state_for_laya  # noqa: E402
 
 try:  # mcp 2.x
     from mcp.server.mcpserver import MCPServer as _Server
@@ -65,6 +69,13 @@ def _call(method: str, path: str, body: dict | None = None, timeout: float = 10.
         }
 
 
+def _folded(answer: dict) -> dict:
+    """Candle cards with very wide ladders folded to at most 48 rows, as the runner sends them."""
+    if isinstance(answer.get("candles"), list):
+        answer["candles"] = [for_laya(c) for c in answer["candles"]]
+    return answer
+
+
 @server.tool()
 def atas_status() -> dict:
     """Check the connection to ATAS and get the current market picture from the Fabio engine:
@@ -73,7 +84,7 @@ def atas_status() -> dict:
     health = _call("GET", "/health")
     if not health.get("ok"):
         return health
-    return {"ok": True, "bridge": health, "state": _call("GET", "/state")}
+    return {"ok": True, "bridge": health, "state": state_for_laya(_call("GET", "/state"))}
 
 
 @server.tool()
@@ -107,7 +118,7 @@ def recent_candles(after_seq: int = -1, limit: int = 10) -> dict:
     """Closed candles (oldest first) with the bar, footprint summary, zone/approach context, the engine checklist and
     Laya's earlier read if any. after_seq=-1 returns the latest `limit` candles."""
     q = urllib.parse.urlencode({"after": int(after_seq), "limit": max(1, min(50, int(limit)))})
-    return _call("GET", f"/candles?{q}")
+    return _folded(_call("GET", f"/candles?{q}"))
 
 
 @server.tool()
@@ -115,7 +126,7 @@ def wait_for_candle(after_seq: int, timeout_seconds: int = 60) -> dict:
     """Wait until a candle after `after_seq` closes (use the last seq you reviewed). Returns the new candle(s) or
     timed_out=true. Max 120 seconds per call."""
     t = max(1, min(120, int(timeout_seconds)))
-    return _call("GET", f"/candles/wait?after={int(after_seq)}&timeout={t}", timeout=t + 15)
+    return _folded(_call("GET", f"/candles/wait?after={int(after_seq)}&timeout={t}", timeout=t + 15))
 
 
 @server.tool()

@@ -26,6 +26,8 @@ import sys
 import threading
 import time
 
+from with_engine import leave_with_engine
+
 UNDEF = 2 ** 63 - 1
 OUT_LOCK = threading.Lock()
 
@@ -244,7 +246,10 @@ def main() -> int:
     ap.add_argument("--no-book", action="store_true", help="trades only (no order book walls)")
     ap.add_argument("--check", action="store_true", help="test the key and the live licence, then exit")
     a = ap.parse_args()
-    return check(a) if a.check else run(a)
+    if a.check:
+        return check(a)
+    leave_with_engine()
+    return run(a)
 
 
 if __name__ == "__main__":

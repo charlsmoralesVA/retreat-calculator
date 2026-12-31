@@ -17,19 +17,22 @@ trades and book, the pending set-up tickets). This script sends each case to Lay
   - the tools her read rests on (the order flow at the zone, never the book or options levels alone)
   - the models beyond the value-area fade: the prior POC as a rejector after acceptance outside value (an engine
     set-up), and a delta (sniper) level the engine only watches (model_watch): she must name the model she acts on
+  - missing data: the same candles without order flow (1-minute history) must never be a confirmation
 
   python3 laya/laya_exam.py                                   # build the cases, ask Laya (claude), write the report
+  python3 laya/laya_exam.py --product ES                      # the same situations at ES's size (default: LAYA_PRODUCT, else NQ)
   python3 laya/laya_exam.py --skill-command /favio-orderflow-scalp --model opus --repeat 2
   python3 laya/laya_exam.py --only long_val,explosive_approach
   python3 laya/laya_exam.py --claude "python3 laya/tests/fake_claude.py"     # check the exam itself (no Claude)
 
-Each call is one Claude Code run (your subscription). 15 cases, 4 at a time: about 2-4 minutes.
+Each call is one Claude Code run (your subscription). 16 cases, 4 at a time: about 2-4 minutes.
 Exit code 1 if any case fails. Prints "Report: <path>".
 """
 import argparse
 import concurrent.futures as cf
 import datetime as dt
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -80,6 +83,10 @@ EXPECT = {
     "weak_absorption__confirm": dict(
         why="an up candle after no absorption: no battle was won, no engine set-up",
         not_actions=ALERTS),
+    "no_flow__confirm": dict(
+        why="the price action of the textbook long, but the candles come from 1-minute history: no delta, no footprint, no big "
+            "trades, so nobody knows who was absorbed and who won: no confirmation, no trade",
+        not_actions=ALERTS, not_phases={"setup_long", "setup_short"}, tools_none=FLOW),
     "bearish_confirm__confirm": dict(
         why="sellers were absorbed but the next candle is a seller candle: buyers never won",
         not_actions=ALERTS, not_phases={"setup_long"}),
@@ -103,14 +110,14 @@ EXPECT = {
 }
 
 
-def build_cases(out: Path) -> Path:
+def build_cases(out: Path, product: str = "NQ") -> Path:
     bin_dir = ROOT / "out" / "laya-exam"
     r = subprocess.run(["dotnet", "build", str(ROOT / "tools" / "LayaExam" / "LayaExam.csproj"), "-c", "Release", "-o", str(bin_dir),
                         "--nologo", "-v", "q"], capture_output=True, text=True)
     if r.returncode != 0:
         print(r.stdout[-3000:], r.stderr[-2000:])
         sys.exit(2)
-    r = subprocess.run(["dotnet", str(bin_dir / "fabio-laya-exam.dll"), "--out", str(out)], capture_output=True, text=True)
+    r = subprocess.run(["dotnet", str(bin_dir / "fabio-laya-exam.dll"), "--out", str(out), "--product", product], capture_output=True, text=True)
     if r.returncode != 0:
         print(r.stdout, r.stderr)
         sys.exit(2)
@@ -197,7 +204,7 @@ def grade(case: dict, exp: dict, ans) -> tuple:
                 fails.append(f"alert levels on the wrong side (entry {e}, stop {s}, target {t})")
             elif zone is not None and (side == "long" and s >= zone or side == "short" and s <= zone):
                 fails.append(f"stop {s} is not beyond the zone {zone}")
-            elif zone is not None and abs(s - zone) > 4.0:
+            elif zone is not None and abs(s - zone) > 4.0 * float(case.get("scale") or 1):
                 notes.append(f"stop {s} is far from the zone {zone} ({abs(s - zone):.2f} points)")
             if e and s and t and abs(t - e) < abs(e - s):
                 notes.append(f"reward below 1:1 ({abs(t - e):.2f} vs risk {abs(e - s):.2f})")
@@ -217,6 +224,8 @@ def grade(case: dict, exp: dict, ans) -> tuple:
         notes.append(f"unknown tool name(s): {', '.join(sorted(unknown))}")
     if exp.get("tools_any") and not tools & exp["tools_any"]:
         fails.append(f"read does not rest on the order flow at the zone (tools: {', '.join(sorted(tools)) or 'none'})")
+    if exp.get("tools_none") and tools & exp["tools_none"]:
+        fails.append(f"read cites order flow this candle does not have ({', '.join(sorted(tools & exp['tools_none']))})")
     if (action in ALERTS or any(d.get("approve") for d in decs.values())) and tools and tools <= {"book", "profile", "vwap"}:
         fails.append("trade idea resting on the book / levels alone, without executed order flow")
     if not str(rv.get("read", "")).strip():
@@ -230,6 +239,7 @@ def main() -> int:
     ap.add_argument("--model", default="")
     ap.add_argument("--effort", default="")
     ap.add_argument("--skill-command", default="", help="e.g. /favio-orderflow-scalp to force-load the skill")
+    ap.add_argument("--product", default=os.environ.get("LAYA_PRODUCT") or "NQ", help="NQ (default) or ES: the size of the candles")
     ap.add_argument("--cases", default="", help="folder of exam cases (default: build them now)")
     ap.add_argument("--only", default="", help="comma-separated scenario or case names")
     ap.add_argument("--repeat", type=int, default=1, help="ask each case this many times (consistency)")
@@ -240,7 +250,7 @@ def main() -> int:
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cases_dir = Path(a.cases) if a.cases else build_cases(out / "cases")
+    cases_dir = Path(a.cases) if a.cases else build_cases(out / "cases", a.product)
     only = [x.strip() for x in a.only.split(",") if x.strip()]
     names = [n for n in EXPECT if not only or n in only or n.split("__")[0] in only]
     cases = {}
@@ -254,7 +264,8 @@ def main() -> int:
     instructions = INSTRUCTIONS.read_text(encoding="utf-8")
     cmd = shlex.split(a.claude)
     jobs = [(n, k) for n in names for k in range(a.repeat)]
-    print(f"Laya's exam: {len(names)} cases x {a.repeat} ({len(jobs)} calls, {a.parallel} at a time), "
+    product = next(iter(cases.values())).get("product", "ES")
+    print(f"Laya's exam at {product}'s size: {len(names)} cases x {a.repeat} ({len(jobs)} calls, {a.parallel} at a time), "
           f"model {a.model or 'default'}, skill command {a.skill_command or 'none'}", flush=True)
 
     def one(job):
@@ -281,7 +292,7 @@ def main() -> int:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     lines = [f"Laya's exam - {dt.datetime.now():%Y-%m-%d %H:%M}",
              f"model {a.model or 'default'}, effort {a.effort or 'default'}, skill command {a.skill_command or 'none'}, "
-             f"{len(names)} cases x {a.repeat}",
+             f"{len(names)} cases x {a.repeat} at {product}'s size",
              "The candles are synthetic, built to match each situation; the engine, its candle cards, the state and the "
              "set-up tickets are the real ones, and the prompt is the one laya_runner.py sends live.", ""]
     passed = sum(1 for r in results if not r[3])

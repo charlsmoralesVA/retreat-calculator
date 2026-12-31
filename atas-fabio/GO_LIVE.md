@@ -33,7 +33,7 @@ Settings live in `laya.env` (your copy, never overwritten by updates): `LAYA_PRO
 5. Double-click **Laya**. The dashboard opens at http://localhost:8770 on live NQ.
 6. In the cash session: QA page > **Chart accuracy**. Every line must be `ok` (or `skip` with its reason, for checks
    that need a full session loaded first: run it again after the first hour). A `FAIL` names the tool and the candle.
-7. QA page > **Laya's exam** (about 2 minutes; it uses your Claude plan). It should end `PASSED 15 of 15`. A `FAIL`
+7. QA page > **Laya's exam** (about 2 minutes; it uses your Claude plan). It should end `PASSED 16 of 16`. A `FAIL`
    shows what Fabio's rule required and what Laya answered.
 8. Look at the feed badge at the top of the dashboard. **Green** `IB NQH7 live · <1 s` is the market. **Amber** means
    not yet: `catching up`, `no trades for N s` (normal in the daily CME break, 17:00-18:00 ET), `TEST FEED, not a
@@ -47,10 +47,17 @@ Settings live in `laya.env` (your copy, never overwritten by updates): `LAYA_PRO
 **The Mac during the session:** plugged in, lid open (macOS sleeps on battery or with the lid closed, and the feed stops
 with it), and the clock set automatically (candles close on the Mac's clock). The readiness check checks the clock.
 
-If IB Gateway restarts or the connection drops, the feed reconnects by itself (and fills the gap from IB's trade
-history). If Laya's reader stops, the dashboard restarts it; if the whole service stops, pm2 restarts it.
-After a restart in the middle of the session, today's candles so far come back on the tape and the chart (marked
-`history`: they closed before the restart, so Laya reads them as context, not as new signals).
+**What restarts by itself**
+
+- IB Gateway restarts or the connection drops: the feed reconnects and fills the gap from IB's trade history.
+- The engine, the feed or the gamma feed crashes: `start-laya.sh` starts it again (live after about 3-4 s in the tests).
+- Laya's reader stops: the dashboard restarts it. The whole service stops: pm2 restarts it.
+- While prices are not flowing, **"Live data stopped"** stands over the chart after 3 s, with the time of the last one.
+
+**What a restart keeps:** the last sessions' candles with their footprints, the day's big trades, Laya's reads, her plan,
+your options levels and the decisions on set-ups. Candles that closed before the restart are marked `history`: Laya reads
+them as context, not as new signals. Two things are not kept: the heatmap starts again from that moment, and with IB the
+big trades printed while the engine was down stay missing (IB's trade history has no buyer / seller; Databento's has).
 
 ## The quarterly roll (now: NQZ6 to NQH7)
 
@@ -62,8 +69,8 @@ session start once the new one trades more. Nothing to do:
 - `./laya-doctor.sh` says which contract is the front and when the next one takes over.
 - The older candles are moved onto the new contract's prices (back-adjusted), so the levels and the value ladder stay
   comparable. The live cache keeps the prices that traded; the switch is recorded in it with its exact time.
-- The feed badge shows the contract Laya reads. On roll day the tape may still show yesterday's candles at the old
-  contract's prices next to today's: `./laya-service.sh restart` rebuilds today's tape and chart on the new contract.
+- The feed badge shows the contract Laya reads. When it switches, the chart, footprints, bubbles and levels of the days
+  before move onto the new contract's prices by themselves. No restart needed.
 - Laya trades the front month only: set up your orders on the contract the badge shows.
 
 ## Every day
@@ -81,6 +88,8 @@ session start once the new one trades more. Nothing to do:
 - **Logs:** `./laya-service.sh logs`, `/tmp/fabio-live.log` (feed), `logs/` (Laya's runner), `~/Library/Logs/Laya/launcher.log` (the app).
 - **Updates:** `git pull origin ccr-fc3e3057-0ka152`, then `./laya-service.sh restart`. The app runs the project's own
   scripts, so it updates with the pull; nothing to rebuild. Run `./make-app.sh` again only if you move the folder.
+  After the December 2026 update, run `./laya-service.sh start --ib` once instead of `restart`: it gives the engine more
+  time to stop cleanly.
 - **Stop:** `./laya-service.sh stop`.
 
 ## The live QA round (first week)

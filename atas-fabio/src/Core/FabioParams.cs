@@ -35,6 +35,7 @@ namespace FabioOrderflow.Core
                 if (FootprintEdgeTicks == d.FootprintEdgeTicks) FootprintEdgeTicks = (int)(d.FootprintEdgeTicks * k);
                 if (LedgeTicks == d.LedgeTicks) LedgeTicks = (int)(d.LedgeTicks * k);
             }
+            if (FootprintRowTicks == d.FootprintRowTicks) FootprintRowTicks = root == "NQ" || root == "MNQ" ? 3 : k == 1m ? 1 : (int)k;
             if ((root == "MNQ" || root == "MES" || root == "M2K" || root == "MYM") && BigTradeMin == d.BigTradeMin) BigTradeMin = d.BigTradeMin * 10;
             return k;
         }
@@ -87,6 +88,10 @@ namespace FabioOrderflow.Core
         public bool RequireBreakAbsorbExtreme = false;       // [Assumed]
         public int FootprintEdgeTicks = 2;                   // [Assumed] rows at the bar's extreme for the footprint absorption read
         public decimal FootprintEdgeShare = 0.35m;           // [Assumed] share of the faded side's aggression printed there
+        /// <summary>[Assumed] Ticks per footprint row (cells, candle POC, diagonal and stacked imbalances). 1 on ES; ApplyInstrument
+        /// sets 3 on NQ / MNQ, the standard NQ row of DeepCharts (the platform Fabio works with): NQ trades a few contracts at
+        /// each tick, so on single ticks a typical 5-minute candle shows dozens of 3:1 "imbalances" and several stacks by chance.</summary>
+        public int FootprintRowTicks = 1;
 
         // ---- reactor approach filter ----
         public int ApproachBars = 6;                         // [Assumed]

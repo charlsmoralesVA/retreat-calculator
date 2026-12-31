@@ -96,6 +96,12 @@ def main():
     ok(code == 1, "when Databento ends the session the feeder exits 1 (fabio-live restarts it)")
     code, ev = run(auth_fail=True)
     ok(code == 3 and any(e["e"] == "error" for e in ev), "a refused key exits 3 with a plain message")
+    from test_ib_feeder import leaves_with_its_engine
+    quiet = ("import sys, time, databento as db\nclass Quiet:\n    def __init__(self, key): pass\n    def subscribe(self, **k): pass\n"
+             "    def __iter__(self):\n        while True:\n            time.sleep(1); yield None\n"
+             "db.Live = Quiet\nsys.path.insert(0, sys.argv.pop(1))\nimport databento_live\nsys.exit(databento_live.main())")
+    ok(leaves_with_its_engine([sys.executable, "-c", quiet, str(HERE.parent)], dict(os.environ, DATABENTO_API_KEY="db-test")),
+       "the engine is killed in a quiet market: its feed leaves too")
     print("PASS" if not fails else f"{fails} FAILED")
     return 1 if fails else 0
 

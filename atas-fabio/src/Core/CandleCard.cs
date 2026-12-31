@@ -42,6 +42,8 @@ namespace FabioOrderflow.Core
         /// <summary>The bar's full footprint: bid (sellers hitting) and ask (buyers lifting) volume at every price.</summary>
         public PriceLevelVol[] Ladder;
         public decimal ImbalanceRatio = 3m;                   // [Assumed] diagonal imbalance threshold for the summary below
+        public int RowTicks = 1;                              // ticks per footprint row (FabioParams.FootprintRowTicks)
+        public decimal Tick;                                  // the instrument's tick (0: taken from the ladder)
         // context
         public string Bias = "", BiasNote = "", Location = "", AuctionVs3Month = "";
         public decimal PriorPoc, PriorVah, PriorVal, Vwap, VwapSd, IbHigh, IbLow;
@@ -70,11 +72,13 @@ namespace FabioOrderflow.Core
                 { "seq", Seq }, { "time", Time }, { "session", Session.ToString("yyyy-MM-dd") },
                 { "published_utc", PublishedUtc == default(DateTime) ? null : (object)PublishedUtc },
                 { "bar", new Dictionary<string, object> {
-                    { "open", Open }, { "high", High }, { "low", Low }, { "close", Close }, { "volume", Volume }, { "delta", Delta },
-                    { "delta_vs_avg", R(DeltaVsAvg) }, { "range_vs_avg", R(RangeVsAvg) }, { "volume_vs_avg", R(VolumeVsAvg) },
+                    { "open", Open }, { "high", High }, { "low", Low }, { "close", Close }, { "volume", Volume },
+                    // no order flow: unknown is null, never 0 (0 would read as "balanced")
+                    { "delta", HasFlow ? (object)Delta : null }, { "delta_vs_avg", HasFlow ? (object)R(DeltaVsAvg) : null },
+                    { "range_vs_avg", R(RangeVsAvg) }, { "volume_vs_avg", R(VolumeVsAvg) },
                     { "body_fraction", R(BodyFraction) }, { "close_position", R(ClosePosition) },
                     { "big_buys", BigBuys < 0 ? null : (object)BigBuys }, { "big_sells", BigSells < 0 ? null : (object)BigSells } } },
-                { "footprint", new Dictionary<string, object> {
+                { "footprint", !HasFlow ? new Dictionary<string, object> { { "bar_poc", BarPoc } } : new Dictionary<string, object> {
                     { "bar_poc", BarPoc }, { "max_ask", new Dictionary<string, object> { { "price", MaxAskPrice }, { "volume", R(MaxAskVolume) } } },
                     { "max_bid", new Dictionary<string, object> { { "price", MaxBidPrice }, { "volume", R(MaxBidVolume) } } },
                     { "bid_share_at_low", R(BidShareAtLow) }, { "ask_share_at_high", R(AskShareAtHigh) },
@@ -103,7 +107,8 @@ namespace FabioOrderflow.Core
                     { "zone", x.Zone == null ? "" : x.Zone.Label }, { "zone_price", x.Zone == null ? 0m : x.Zone.Price },
                     { "entry", x.Entry }, { "stop", x.Stop }, { "target", x.Target }, { "rr", R(x.Rr) }
                 }).ToList();
-            if (!HasFlow) d["order_flow"] = "none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced)";
+            if (!HasFlow) d["order_flow"] = "none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced), "
+                + "volume_by_price is an estimate (each minute's volume spread over its range)";
             if (FromHistory) d["from_history"] = "rebuilt from the history when the feed started: closed before this run, not in real time";
             if (withChecklist && Checklist != null)
                 d["engine_checklist"] = new Dictionary<string, object>
@@ -133,58 +138,92 @@ namespace FabioOrderflow.Core
                 { "trade_side", x.Side.ToString() }, { "absorbed", x.Side == Side.Long ? "sellers" : "buyers" },
                 { "zone", x.Zone }, { "price", x.Price }, { "delta_vs_avg", R(x.DeltaVsAvg) }
             }).ToList();
-            if (Ladder != null && Ladder.Length > 0) d["footprint_ladder"] = LadderJson();
+            if (Ladder != null && Ladder.Length > 0) d[HasFlow ? "footprint_ladder" : "volume_by_price"] = HasFlow ? LadderJson() : VolumeJson();
             return d;
         }
 
+        /// <summary>One footprint row: Price is its highest tick, it covers RowTicks ticks down from there.</summary>
+        public sealed class Row { public long Index; public decimal Price, Bid, Ask; }
+
         /// <summary>
-        /// Rows from the high to the low: [price, bid, ask, delta], at most 48 rows (wider bars are grouped by a few ticks),
-        /// plus diagonal imbalances (ask at a price vs bid one tick lower, and the mirror) of at least ImbalanceRatio and
-        /// the runs of 3 or more stacked ones. Raw data for Laya's footprint read; the ratio is an Assumed convention.
+        /// The ladder on rows of RowTicks ticks, low to high, only the rows that traded. The rows sit on one fixed price grid
+        /// (row = price in ticks / RowTicks, rounded down), so they line up from candle to candle and never move while a
+        /// candle forms.
+        /// </summary>
+        public List<Row> FootprintRows(out decimal tick)
+        {
+            var prices = Ladder.Select(l => l.Price).OrderBy(x => x).ToList();
+            tick = Tick > 0 ? Tick : prices.Zip(prices.Skip(1), (a, b) => b - a).Where(x => x > 0).DefaultIfEmpty(0.25m).Min();
+            int g = Math.Max(1, RowTicks);
+            var rows = new SortedDictionary<long, Row>();
+            foreach (var l in Ladder)
+            {
+                long k = (long)Math.Floor(Math.Round(l.Price / tick) / g);
+                Row r;
+                if (!rows.TryGetValue(k, out r)) rows[k] = r = new Row { Index = k, Price = (k * g + g - 1) * tick };
+                r.Bid += l.Bid; r.Ask += l.Ask;
+            }
+            return rows.Values.ToList();
+        }
+
+        /// <summary>
+        /// A candle without order flow (IB's 1-minute history): the volume of each footprint row only, high to low. Its bid
+        /// and ask are the volume cut in half, so a ladder, a delta or an imbalance from them would be invented.
+        /// </summary>
+        public Dictionary<string, object> VolumeJson()
+        {
+            decimal tick;
+            var rows = FootprintRows(out tick);
+            rows.Reverse();
+            return new Dictionary<string, object>
+            {
+                { "rows_high_to_low", rows.Select(r => (object)new List<object> { r.Price, r.Bid + r.Ask }).ToList() }, { "ticks_per_row", Math.Max(1, RowTicks) }, { "tick", tick }
+            };
+        }
+
+        /// <summary>
+        /// Rows from the high to the low: [price, bid, ask, delta], where price is the row's highest tick and the row covers
+        /// ticks_per_row ticks; plus the diagonal imbalances (ask of a row vs the bid of the row below, and the mirror) of at
+        /// least ImbalanceRatio, by row price, and the runs of 3 or more stacked ones. Raw data for the chart and for Laya's
+        /// footprint read (laya_runner.py folds very wide candles to at most 48 rows for her); the ratio is an Assumed convention.
         /// </summary>
         public Dictionary<string, object> LadderJson()
         {
-            var rows = Ladder.OrderByDescending(l => l.Price).ToList();
-            decimal tick = rows.Count > 1 ? rows.Zip(rows.Skip(1), (a, b) => a.Price - b.Price).Where(x => x > 0).DefaultIfEmpty(0.25m).Min() : 0.25m;
-            var bid = rows.ToDictionary(l => l.Price, l => l.Bid);
-            var buyImb = new List<decimal>(); var sellImb = new List<decimal>();
-            var ask = rows.ToDictionary(l => l.Price, l => l.Ask);
-            decimal hiP = rows[0].Price, loP = rows[rows.Count - 1].Price;
-            // diagonal: the offer lifted at a price against the bid hit one tick lower (buy), the bid hit against the offer
-            // lifted one tick higher (sell). A price inside the candle with no trade counts as 0; the price below the low
-            // and above the high are not compared (nothing can trade there, so the candle's ends are not imbalances by default)
-            foreach (var l in rows)
+            decimal tick;
+            var rows = FootprintRows(out tick);
+            var at = rows.ToDictionary(r => r.Index);
+            var buyImb = new List<Row>(); var sellImb = new List<Row>();
+            long lo = rows[0].Index, hi = rows[rows.Count - 1].Index;
+            rows.Reverse();
+            // diagonal: the offer lifted in a row against the bid hit one row lower (buy), the bid hit against the offer
+            // lifted one row higher (sell). A row inside the candle with no trade counts as 0; the row below the lowest and
+            // above the highest are not compared (nothing traded there, so the candle's ends are not imbalances by default)
+            foreach (var r in rows)
             {
-                decimal below, above;
-                if (l.Price - tick >= loP) { bid.TryGetValue(l.Price - tick, out below); if (l.Ask > 0 && l.Ask >= ImbalanceRatio * Math.Max(below, 1)) buyImb.Add(l.Price); }
-                if (l.Price + tick <= hiP) { ask.TryGetValue(l.Price + tick, out above); if (l.Bid > 0 && l.Bid >= ImbalanceRatio * Math.Max(above, 1)) sellImb.Add(l.Price); }
-            }
-            int group = Math.Max(1, (int)Math.Ceiling(rows.Count / 48.0));
-            var outRows = new List<object>();
-            for (int i = 0; i < rows.Count; i += group)
-            {
-                var g = rows.Skip(i).Take(group).ToList();
-                decimal b = g.Sum(x => x.Bid), a = g.Sum(x => x.Ask);
-                outRows.Add(new List<object> { g[0].Price, b, a, a - b });
+                Row x;
+                if (r.Index - 1 >= lo) { decimal below = at.TryGetValue(r.Index - 1, out x) ? x.Bid : 0; if (r.Ask > 0 && r.Ask >= ImbalanceRatio * Math.Max(below, 1)) buyImb.Add(r); }
+                if (r.Index + 1 <= hi) { decimal above = at.TryGetValue(r.Index + 1, out x) ? x.Ask : 0; if (r.Bid > 0 && r.Bid >= ImbalanceRatio * Math.Max(above, 1)) sellImb.Add(r); }
             }
             return new Dictionary<string, object>
             {
-                { "rows_high_to_low", outRows }, { "ticks_per_row", group },
-                { "buy_imbalances", buyImb }, { "sell_imbalances", sellImb },
-                { "stacked_buy_imbalances", Stacked(buyImb, tick) }, { "stacked_sell_imbalances", Stacked(sellImb, tick) },
+                { "rows_high_to_low", rows.Select(r => (object)new List<object> { r.Price, r.Bid, r.Ask, r.Ask - r.Bid }).ToList() },
+                { "ticks_per_row", Math.Max(1, RowTicks) }, { "tick", tick },
+                { "buy_imbalances", buyImb.Select(r => r.Price).ToList() }, { "sell_imbalances", sellImb.Select(r => r.Price).ToList() },
+                { "stacked_buy_imbalances", Stacked(buyImb) }, { "stacked_sell_imbalances", Stacked(sellImb) },
                 { "imbalance_ratio", ImbalanceRatio }
             };
         }
 
-        private static List<object> Stacked(List<decimal> prices, decimal tick)
+        /// <summary>Runs of 3 or more neighbouring rows: [lowest row price, highest row price].</summary>
+        private static List<object> Stacked(List<Row> marked)
         {
             var res = new List<object>();
-            var p = prices.OrderBy(x => x).ToList();
+            var p = marked.OrderBy(x => x.Index).ToList();
             int start = 0;
             for (int i = 1; i <= p.Count; i++)
             {
-                if (i < p.Count && p[i] - p[i - 1] == tick) continue;
-                if (i - start >= 3) res.Add(new List<object> { p[start], p[i - 1] });
+                if (i < p.Count && p[i].Index - p[i - 1].Index == 1) continue;
+                if (i - start >= 3) res.Add(new List<object> { p[start].Price, p[i - 1].Price });
                 start = i;
             }
             return res;
@@ -196,15 +235,19 @@ namespace FabioOrderflow.Core
         public static void FillFootprint(CandleCard c, Bar b, PriceLevelVol[] levels, FabioParams p)
         {
             if (levels == null || levels.Length == 0) return;
-            c.Ladder = levels;
-            decimal edge = p.FootprintEdgeTicks * p.TickSize, maxVol = -1, bidLow = 0, bidAll = 0, askHigh = 0, askAll = 0;
+            c.Ladder = levels; c.RowTicks = Math.Max(1, p.FootprintRowTicks); c.Tick = p.TickSize;
+            // the candle POC and the heaviest buying / selling: by footprint row, so they name a row of the ladder
+            decimal tick, maxVol = -1;
             c.MaxAskVolume = -1; c.MaxBidVolume = -1;
+            foreach (var r in c.FootprintRows(out tick))
+            {
+                if (r.Bid + r.Ask > maxVol) { maxVol = r.Bid + r.Ask; c.BarPoc = r.Price; }
+                if (r.Ask > c.MaxAskVolume) { c.MaxAskVolume = r.Ask; c.MaxAskPrice = r.Price; }
+                if (r.Bid > c.MaxBidVolume) { c.MaxBidVolume = r.Bid; c.MaxBidPrice = r.Price; }
+            }
+            decimal edge = p.FootprintEdgeTicks * p.TickSize, bidLow = 0, bidAll = 0, askHigh = 0, askAll = 0;
             foreach (var l in levels)
             {
-                decimal v = l.Bid + l.Ask;
-                if (v > maxVol) { maxVol = v; c.BarPoc = l.Price; }
-                if (l.Ask > c.MaxAskVolume) { c.MaxAskVolume = l.Ask; c.MaxAskPrice = l.Price; }
-                if (l.Bid > c.MaxBidVolume) { c.MaxBidVolume = l.Bid; c.MaxBidPrice = l.Price; }
                 bidAll += l.Bid; askAll += l.Ask;
                 if (l.Price <= b.Low + edge) { bidLow += l.Bid; c.DeltaAtLow += l.Ask - l.Bid; }
                 if (l.Price >= b.High - edge) { askHigh += l.Ask; c.DeltaAtHigh += l.Ask - l.Bid; }

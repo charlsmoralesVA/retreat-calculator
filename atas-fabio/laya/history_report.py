@@ -91,7 +91,9 @@ def main() -> int:
     candles = [c for c in by["candle"] if c.get("live") is not False]      # replayed candles after a start are left out
     replayed = len(by["candle"]) - len(candles)
     reviews = by["laya_review"]
-    reviewed = {r["seq"] for r in reviews if "seq" in r}
+    # candles are matched by their time: their numbers repeat from day to day and can change when the engine restarts
+    when = lambda e: (e["_session"], e.get("bar_time") or e.get("seq"))      # noqa: E731
+    reviewed = {when(r) for r in reviews}
     out(f"# Laya QA history: {prod}, {sessions[0]} to {sessions[-1]} ({len(sessions)} sessions)\n")
     out(f"{len(candles)} live candles" + (f" ({replayed} candles rebuilt from replayed trades after a start are left out of the tool checks)" if replayed else "") + ".\n")
 
@@ -107,7 +109,7 @@ def main() -> int:
     checks.append(("order book (heatmap walls) on live candles", book_ok >= 0.9 * n, f"{book_ok}/{n}"))
     prof_ok = n - missing.get("prior_value", 0)
     checks.append(("prior value area (profile) known", prof_ok >= 0.99 * n, f"{prof_ok}/{n}"))
-    cov = len([c for c in candles if c.get("seq") in reviewed])
+    cov = len([c for c in candles if when(c) in reviewed])
     checks.append(("Laya read every candle", cov >= 0.95 * n, f"{cov}/{n}"))
     audits = by["audit"]
     viol = [x for x in audits if x.get("severity") == "violation"]
@@ -279,10 +281,10 @@ def main() -> int:
         out("No findings.")
 
     # agreement with the engine on the candles where the engine fired
-    rev_by_seq = {r["seq"]: r for r in reviews if "seq" in r}
+    rev_by_time = {when(r): r for r in reviews}
     agree = Counter()
     for s in created.values():
-        r = rev_by_seq.get(s.get("seq"))
+        r = rev_by_time.get(when(s))
         want = "alert_long" if s.get("side") == "Long" else "alert_short"
         agree["no read" if r is None else "alerted the same side" if r.get("action") == want else r.get("action", "?")] += 1
     if agree:

@@ -24,6 +24,7 @@ namespace FabioOrderflow.Tests
             TestSettingsLine();
             TestModels();
             TestFootprintLadder();
+            TestNoOrderFlowCard();
             TestOptionsLevels();
             foreach (var d in _dirs) try { Directory.Delete(d, true); } catch (Exception) { }
         }
@@ -282,7 +283,47 @@ namespace FabioOrderflow.Tests
             var wide = Enumerable.Range(0, 120).Select(i => new PriceLevelVol(100m + i * 0.25m, 10, 10)).ToArray();
             var c2 = new CandleCard(); CandleCard.FillFootprint(c2, Synth.B(bar.Time, 100, 130, 100, 120, 0, 0), wide, new FabioParams());
             var j2 = c2.LadderJson();
-            T.Expect(((List<object>)j2["rows_high_to_low"]).Count <= 48 && (int)j2["ticks_per_row"] == 3, "a wide bar is grouped to at most 48 rows");
+            T.Expect(((List<object>)j2["rows_high_to_low"]).Count == 120 && (int)j2["ticks_per_row"] == 1, "the card carries every row (the runner folds very wide candles for Laya)");
+
+            // NQ: rows of 3 ticks on one fixed grid. 100.00 = tick 400 = row 133 (ticks 399-401, 99.75-100.25)
+            var pq = new FabioParams(); pq.ApplyInstrument("NQ");
+            T.Expect(pq.FootprintRowTicks == 3 && new FabioParams().FootprintRowTicks == 1, "footprint rows: 3 ticks on NQ, 1 on ES");
+            var pm = new FabioParams { FootprintRowTicks = 5 }; pm.ApplyInstrument("NQ");
+            T.Expect(pm.FootprintRowTicks == 5, "a footprint row set by hand wins over the NQ preset");
+            var nq = new CandleCard();
+            CandleCard.FillFootprint(nq, Synth.B(bar.Time, 100.25m, 101.50m, 100, 101.25m, 0, 0), new[]
+            {
+                new PriceLevelVol(101.50m, 0, 9), new PriceLevelVol(101.25m, 1, 8),                                       // row 135: 101.25-101.75
+                new PriceLevelVol(101.00m, 2, 7), new PriceLevelVol(100.75m, 1, 9), new PriceLevelVol(100.50m, 0, 5),     // row 134: 100.50-101.00
+                new PriceLevelVol(100.25m, 4, 3), new PriceLevelVol(100.00m, 3, 2)                                        // row 133:  99.75-100.25
+            }, pq);
+            var jn = nq.LadderJson();
+            var rn = ((List<object>)jn["rows_high_to_low"]).Select(o => string.Join("/", ((List<object>)o).Select(x => ((decimal)x).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)))).ToList();
+            T.Expect(rn.SequenceEqual(new[] { "101.75/1/17/16", "101/3/21/18", "100.25/7/5/-2" }), "NQ rows add up 3 ticks each, named by the row's highest tick: " + string.Join(" ", rn));
+            T.Expect(nq.BarPoc == 101.00m && nq.MaxAskPrice == 101.00m && nq.MaxAskVolume == 21 && nq.MaxBidPrice == 100.25m, "the candle POC and the heaviest buying / selling name a row of the ladder");
+            T.Expect(((List<decimal>)jn["buy_imbalances"]).SequenceEqual(new[] { 101.75m, 101.00m }) && ((List<decimal>)jn["sell_imbalances"]).Count == 0,
+                "diagonals compare a row with the row below / above (17 vs 3, 21 vs 7)");
+            // the same price falls in the same row on every candle, whatever its high and low
+            decimal tk; var other = new CandleCard();
+            CandleCard.FillFootprint(other, Synth.B(bar.Time, 100, 100.75m, 100, 100.75m, 0, 0), new[] { new PriceLevelVol(100.75m, 1, 1), new PriceLevelVol(100.00m, 1, 1) }, pq);
+            T.Expect(other.FootprintRows(out tk).Select(r => r.Price).SequenceEqual(new[] { 100.25m, 101.00m }), "rows sit on a fixed grid, so they line up from candle to candle");
+        }
+
+        static void TestNoOrderFlowCard()
+        {
+            T.Section("A candle without order flow (IB's 1-minute history) invents nothing");
+            var b = Synth.B(new DateTime(2026, 3, 2, 10, 0, 0), 100, 101, 100, 101, 0, 0); b.BigBuys = -1; b.BigSells = -1; b.Delta = 0;
+            T.Expect(!b.HasFlow, "delta 0 with unknown big trades = no order flow");
+            var c = new CandleCard { Time = b.Time, Open = b.Open, High = b.High, Low = b.Low, Close = b.Close, Volume = 50, HasFlow = b.HasFlow };
+            CandleCard.FillFootprint(c, b, Enumerable.Range(0, 5).Select(i => new PriceLevelVol(100m + i * 0.25m, i == 2 ? 10 : 2.5m, i == 2 ? 10 : 2.5m)).ToArray(), new FabioParams());
+            var d = c.ToJson();
+            var bar = (Dictionary<string, object>)d["bar"];
+            T.Expect(bar["delta"] == null && bar["delta_vs_avg"] == null && bar["big_buys"] == null && bar["big_sells"] == null, "delta and big trades are null (unknown), never 0");
+            T.Expect(!d.ContainsKey("footprint_ladder") && d.ContainsKey("order_flow"), "no bid x ask ladder, and the card says why");
+            var v = (List<object>)((Dictionary<string, object>)d["volume_by_price"])["rows_high_to_low"];
+            T.Expect(v.Count == 5 && ((List<object>)v[2]).Count == 2 && (decimal)((List<object>)v[2])[1] == 20m, "its volume by price is kept: [price, volume]");
+            var fp = (Dictionary<string, object>)d["footprint"];
+            T.Expect(fp.Count == 1 && (decimal)fp["bar_poc"] == 100.50m, "the footprint summary holds only the candle's POC");
         }
 
         static void TestModels()

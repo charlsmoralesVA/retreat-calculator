@@ -41,6 +41,8 @@ import sys
 import threading
 import time
 
+from with_engine import leave_with_engine
+
 try:
     from zoneinfo import ZoneInfo
     NY = ZoneInfo("America/New_York")
@@ -569,7 +571,10 @@ def main() -> int:
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     a.start = parse_start(a.start)
-    return check(a) if a.check else run(a)
+    if a.check:
+        return check(a)
+    leave_with_engine()
+    return run(a)
 
 
 if __name__ == "__main__":

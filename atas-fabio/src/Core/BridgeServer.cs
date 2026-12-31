@@ -24,7 +24,9 @@ namespace FabioOrderflow.Core
     ///   GET  /plan, POST /plan               Laya's pre-market plan for the session ({"session":"yyyy-MM-dd", ...})
     ///   GET  /options, POST /options         the day's options (gamma) levels entered by the trader; also inside /state
     ///   GET  /journal?limit=50               recent events
-    /// If a token is set, every request must carry the header X-Bridge-Token.
+    /// If a token is set, every request must carry the header X-Bridge-Token. Writes from a web page are refused (a browser
+    /// sends the Origin header with every POST; Laya, the dashboard's server and curl do not): a site open in the browser
+    /// must never be able to approve a set-up.
     /// </summary>
     public sealed class BridgeServer : IDisposable
     {
@@ -98,6 +100,7 @@ namespace FabioOrderflow.Core
             {
                 var req = ctx.Request;
                 if (_token.Length > 0 && req.Headers["X-Bridge-Token"] != _token) { code = 401; body = Err("missing or wrong X-Bridge-Token"); }
+                else if (!string.IsNullOrEmpty(req.Headers["Origin"]) && req.HttpMethod != "GET") { code = 403; body = Err("web pages cannot write to the bridge"); }
                 else body = Route(req, out code);
             }
             catch (Exception e) { code = 500; body = Err(e.Message); }
@@ -156,14 +159,14 @@ namespace FabioOrderflow.Core
             if (method == "GET" && path == "/candles")
             {
                 var list = _bridge.Candles(Int(req.QueryString["after"], -1), Int(req.QueryString["limit"], 20));
-                return Json.Write(new Dictionary<string, object> { { "candles", list.Select(c => (object)_bridge.CandleJson(c)).ToList() }, { "last_seq", _bridge.LastCandleSeq } });
+                return Json.Write(new Dictionary<string, object> { { "candles", list.Select(c => (object)_bridge.CandleJson(c)).ToList() }, { "last_seq", _bridge.LastCandleSeq }, { "run", _bridge.Run } });
             }
 
             if (method == "GET" && path == "/candles/wait")
             {
                 int timeout = Math.Max(0, Math.Min(120, Int(req.QueryString["timeout"], 30)));
                 var list = _bridge.WaitForCandles(Int(req.QueryString["after"], -1), TimeSpan.FromSeconds(timeout));
-                return Json.Write(new Dictionary<string, object> { { "candles", list.Select(c => (object)_bridge.CandleJson(c)).ToList() }, { "timed_out", list.Count == 0 }, { "last_seq", _bridge.LastCandleSeq } });
+                return Json.Write(new Dictionary<string, object> { { "candles", list.Select(c => (object)_bridge.CandleJson(c)).ToList() }, { "timed_out", list.Count == 0 }, { "last_seq", _bridge.LastCandleSeq }, { "run", _bridge.Run } });
             }
 
             if (method == "POST" && path.StartsWith("/candles/") && path.EndsWith("/review"))

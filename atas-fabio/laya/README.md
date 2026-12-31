@@ -65,14 +65,17 @@ so Laya can also draw her plan on the ATAS chart and review the day inside ATAS:
 4. Go live in stages: watch (Trading OFF) -> ATAS simulation account (Trading ON) -> live, small size.
 
 Without the app: `python3 laya/laya_runner.py` in a Terminal does the same per-candle work, and the `fabio-atas` MCP
-server (below) lets you talk to Laya about the market in Claude Desktop / Claude Code.
+server (below) lets you talk to Laya about the market in Claude Desktop / Claude Code. Only one Laya reads an engine's
+candles at a time (two would use your Claude plan twice and could decide the same set-up differently): a second one stops
+at once and says who is reading, and the dashboard shows "on duty (started outside this dashboard)".
 
 ## The dashboard (no Claude desktop app needed)
 `./start-laya.sh` starts `desk_server.py` and Laya, and opens **http://localhost:8770**: the same Laya Tape Desk, served
 from this Mac. It reaches the bridge through the server, starts and stops Laya, answers **Ask Laya** with one Claude Code
 call, and has a **Backtests** page (reports, and a button that backtests the newest ATAS export). It listens on
 127.0.0.1 only and refuses requests from other web pages. `--no-runner` opens it without starting Laya. If Laya's
-process stops unexpectedly the dashboard restarts it after 15 s (at most 10 times an hour); Stop Laya stays stopped.
+process stops unexpectedly the dashboard restarts it after 15 s (at most 10 times an hour); Stop Laya stays stopped. If
+the dashboard was told to start Laya while another one reads, it steps in as soon as that one stops.
 
 Always on, like your other pm2 bots: `./laya-service.sh start` (then `status`, `logs`, `restart`, `stop`).
 

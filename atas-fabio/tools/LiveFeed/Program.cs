@@ -50,7 +50,12 @@ namespace FabioOrderflow.LiveFeed
         static int Main(string[] args)
         {
             try { return new Live().Run(args); }
-            catch (Exception e) { Console.Error.WriteLine("error: " + e.Message); return 2; }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("error: " + e.Message);
+                if (!(e is ArgumentException || e is IOException)) Console.Error.WriteLine(e.StackTrace);   // not a wrong option or file: where it happened
+                return 2;
+            }
         }
 
         internal static void Log(string s) { Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff", Inv) + "  " + s); }
@@ -88,6 +93,9 @@ namespace FabioOrderflow.LiveFeed
             int _idx;                                                      // engine index of the forming bar
             DateTime _closedUntil = DateTime.MinValue;                     // exchange time: later trades before this go into the next bar
             string _cachePath;
+            string _bigsPath;                                              // every live big trade, so a restart keeps the day's bubbles
+            bool _sided;                                                   // the feed names the aggressor of its trades (B / A), replayed ones included
+            const int MaxBigs = 1200;
             EngineState _st;
             // what the engine was loaded with, for laya/verify_chart.py (it recomputes every level from the same files)
             string _historyFull = "", _settingsLine = "", _rthText = "", _tzId = "";
@@ -97,7 +105,7 @@ namespace FabioOrderflow.LiveFeed
             bool _live;
             string _feedSymbol = "";
             decimal _lastTs, _resumeAfterTs;
-            DateTime _lastTradeUtc = DateTime.MinValue, _lastBookUtc = DateTime.MinValue, _lastEventLocal = DateTime.MinValue, _lastTradeLocal = DateTime.MinValue;
+            DateTime _lastTradeUtc = DateTime.MinValue, _lastBookUtc = DateTime.MinValue, _lastEventLocal = DateTime.MinValue, _lastTradeLocal = DateTime.MinValue, _lastBookLocal = DateTime.MinValue;
             double _lagMs = double.NaN;
             long _trades, _ignored;
             long _formingTrades = -1;                                      // _trades when the engine last saw the forming candle
@@ -105,7 +113,7 @@ namespace FabioOrderflow.LiveFeed
             bool _histSynthetic; string _histSource = "";   // the history / cache header: synthetic=true means made-up candles under the levels
             readonly List<double> _closeDelays = new List<double>();
             int _restarts;
-            bool _skewWarned;
+            bool _skewWarned, _priceChecked;
 
             // feed process
             string[] _feedCmd;
@@ -154,6 +162,7 @@ namespace FabioOrderflow.LiveFeed
                 string cacheDir = get("--cache-dir", "data/live");
                 Directory.CreateDirectory(cacheDir);
                 _cachePath = Path.Combine(cacheDir, _instrument + ".live.bars");
+                _bigsPath = Path.Combine(cacheDir, _instrument + ".live.bigs");
 
                 _bridge = new LayaBridge { ApprovalTimeoutSeconds = int.Parse(get("--timeout", "90"), Inv) };
                 _bridge.JournalPath = Path.Combine(cacheDir, "journal-" + _instrument + ".jsonl");
@@ -168,6 +177,11 @@ namespace FabioOrderflow.LiveFeed
                     _stitch = new FrontMonthStitcher(_zone) { AutoPickVolume = 500 };
                     _stitch.Seed(seed);
                     _agg = new TickAggregator(_p, _minutes);
+                    // the day carries on: Laya's reads, her plan, the set-ups and the signal history of before the restart
+                    var day = BarFile.TradingDate(ExchangeTime.FromUtc(DateTime.UtcNow, _zone));
+                    string back = _bridge.RestoreFromJournal(ToUtc(day.AddHours(-6)));
+                    if (back != "") Log("back from before the restart: " + back);
+                    _bridge.History.LoadSession(day);
                     PublishState();
 
                     Console.CancelKeyPress += (s, e) => { e.Cancel = true; _stop = true; };
@@ -192,8 +206,16 @@ namespace FabioOrderflow.LiveFeed
                 if (!string.IsNullOrEmpty(historyPath))
                 {
                     if (!File.Exists(historyPath)) throw new FileNotFoundException("history file not found: " + historyPath);
-                    hs = BarFile.Load(historyPath, false, _p.RthStart, _p.RthEnd, cutoff);
-                    histLast = LastSymbol(historyPath);
+                    try { hs = BarFile.Load(historyPath, false, _p.RthStart, _p.RthEnd, cutoff); histLast = LastSymbol(historyPath); }
+                    catch (Exception e) when (e is IOException || e is InvalidDataException || e is FormatException)
+                    {
+                        hs = null; histLast = null;
+                        _feedNote = "the history file is damaged and was left out (" + e.Message + "): download it again (./setup-ib.sh), or the levels and the bias are incomplete";
+                        Log("WARNING: " + _feedNote);
+                    }
+                }
+                if (hs != null)
+                {
                     _histSource = hs.Header.Source ?? "";
                     if (hs.Header.Synthetic) { _histSynthetic = true; Log("WARNING: the history file says synthetic=true: the levels would come from made-up candles"); }
                     var hz = ExchangeTime.Find(hs.Header.TimeZone);
@@ -204,7 +226,15 @@ namespace FabioOrderflow.LiveFeed
                 }
                 if (File.Exists(_cachePath))
                 {
-                    cs = BarFile.Load(_cachePath, false, _p.RthStart, _p.RthEnd, cutoff);
+                    string mended = BarFile.Mend(_cachePath, false);
+                    if (File.Exists(_cachePath))
+                        try { cs = BarFile.Load(_cachePath, false, _p.RthStart, _p.RthEnd, cutoff); }
+                        catch (InvalidDataException) { mended = BarFile.Mend(_cachePath, true) ?? mended; }
+                    if (mended != null) Log("WARNING: the live cache was damaged (the computer stopped while writing?): " + mended);
+                }
+                if (File.Exists(_cachePath))
+                {
+                    if (cs == null) cs = BarFile.Load(_cachePath, false, _p.RthStart, _p.RthEnd, cutoff);
                     cacheLast = LastSymbol(_cachePath);
                     if (cs.Header.Synthetic) { _histSynthetic = true; Log("WARNING: the live cache says synthetic=true"); }
                     Log(string.Format(Inv, "live cache: {0} bars, {1} sessions ({2}, ends on {3})", cs.Bars.Count, cs.Sessions, _cachePath, cacheLast ?? "-"));
@@ -218,10 +248,11 @@ namespace FabioOrderflow.LiveFeed
                 var m = HistoryMerge.Merge(hs, histLast, cs, cacheLast, _p.TickSize, DateTime.UtcNow);
                 foreach (var r in m.CacheRolls) File.AppendAllText(_cachePath, BarFile.RollLine(r) + "\n");
                 if (m.Log != "") Log(m.Log);
-                if (m.Note != "") { _feedNote = m.Note; Log("note: " + m.Note); }
+                if (m.Note != "") { _feedNote = _feedNote == "" ? m.Note : _feedNote + "; " + m.Note; Log("note: " + m.Note); }
                 if (hs != null && cs != null && cs.Bars.Count > 0)
                     Log(string.Format(Inv, "candles: {0} from the live cache, {1} from the history where the cache has none", m.FromCache, m.FromHistory));
                 _bars.AddRange(m.Bars);
+                LoadBigs();
                 Rebuild(true);
                 if (_bars.Count > 0)
                 {
@@ -246,30 +277,83 @@ namespace FabioOrderflow.LiveFeed
                 return sym;
             }
 
-            /// <summary>A fresh engine, fed every known bar (quietly: no tickets). At start (publishToday) today's cash-session
-            /// candles go to the tape and the chart as history (FromHistory, not live, not recorded again, never a set-up), so a
-            /// restart mid-session keeps the day on screen and gives Laya her recent candles.</summary>
-            void Rebuild(bool publishToday = false)
+            /// <summary>Cash sessions before today that go to the chart at start (the bridge keeps 300 candles).</summary>
+            const int ChartSessions = 3;
+
+            /// <summary>A fresh engine, fed every known bar (quietly: no tickets). At start (publish) the cash-session candles of
+            /// today and of the last ChartSessions sessions go to the tape and the chart as history (FromHistory, not live, not
+            /// recorded again, never a set-up): the chart has context and settled EMAs before the open, and a restart
+            /// mid-session keeps the day on screen and gives Laya her recent candles.</summary>
+            void Rebuild(bool publish = false, bool replace = false)
             {
                 _engine = new FabioEngine(_p);
                 _idx = 0; _st = null;
                 var today = BarFile.TradingDate(ExchangeTime.FromUtc(DateTime.UtcNow, _zone));
+                var from = today;
+                if (publish)
+                    from = _bars.Where(b => b.Bar.Time.TimeOfDay >= _p.RthStart && b.Bar.Time.TimeOfDay < _p.RthEnd).Select(b => BarFile.TradingDate(b.Bar.Time))
+                                .Where(d => d < today).Distinct().OrderByDescending(d => d).Take(ChartSessions).DefaultIfEmpty(today).Last();
                 var cards = new List<CandleCard>();
-                foreach (var b in _bars)
+                for (int i = 0; i < _bars.Count; i++)
                 {
+                    var b = _bars[i];
+                    // the days before that only feed the sessions, the profiles and the bias: no cards, market map or display zones for
+                    // them (the backtester's lean mode, same results), or a restart would take minutes with NQ's wide candles
+                    _engine.Lean = i < _bars.Count - 1 && BarFile.TradingDate(b.Bar.Time) < from;
                     var st = _engine.Update(_idx, b.Bar, b.Levels, false);
                     var st2 = _engine.CloseForming();
                     _st = st2 ?? st;
                     _idx++;
-                    if (publishToday && BarFile.TradingDate(b.Bar.Time) >= today)
+                    if (publish && BarFile.TradingDate(b.Bar.Time) >= from)
                         cards.AddRange(st.ClosedCandles.Concat(st2 == null ? Enumerable.Empty<CandleCard>() : st2.ClosedCandles));
                 }
+                _engine.Lean = false;
                 if (cards.Count == 0) return;
-                int known = _bridge.LastCandleSeq;
+                int known = replace ? -1 : _bridge.LastCandleSeq;
+                var had = replace ? _bridge.Candles(-1, int.MaxValue).ToDictionary(c => c.Seq) : new Dictionary<int, CandleCard>();
                 foreach (var c in cards)
-                    if (c.Seq > known) { c.Live = false; c.FromHistory = true; _bridge.PublishCandle(c, false); }
-                Log(string.Format(Inv, "today's {0} candle(s) so far are on the tape and the chart (rebuilt from the history; {1:HH:mm}-{2:HH:mm})",
-                    cards.Count, cards[0].Time, cards[cards.Count - 1].Time));
+                {
+                    if (c.Seq <= known) continue;
+                    CandleCard old; had.TryGetValue(c.Seq, out old);
+                    c.Live = old == null ? false : old.Live; c.FromHistory = old == null || old.FromHistory;
+                    lock (_heatLock) { var l = BigsOf(c.Time); if (l.Count > 0) c.BigTrades = l; }
+                    if (old != null) c.BigTradeMin = old.BigTradeMin;
+                    _bridge.PublishCandle(c, false);
+                }
+                Log(string.Format(Inv, "{0} candle(s) from the history are on the tape and the chart ({1:yyyy-MM-dd HH:mm} to {2:yyyy-MM-dd HH:mm}, {3} of them today's)",
+                    cards.Count, cards[0].Time, cards[cards.Count - 1].Time, cards.Count(c => BarFile.TradingDate(c.Time) >= today)));
+            }
+
+            /// <summary>The big trades of the last sessions, as they were recorded live: a restart keeps the bubbles on the chart and on
+            /// Laya's candles. One that does not fit its candle (another contract's price, a damaged line) is left out.</summary>
+            void LoadBigs()
+            {
+                var at = new Dictionary<DateTime, Bar>();
+                foreach (var b in _bars.Skip(Math.Max(0, _bars.Count - 6 * 1440 / _minutes))) at[b.Bar.Time] = b.Bar;
+                var end = _bars.Count > 0 ? _bars[_bars.Count - 1].Bar.Time.AddMinutes(_minutes) : DateTime.MinValue;
+                lock (_heatLock)
+                {
+                    foreach (var line in LayaBridge.TailLines(_bigsPath, 512 * 1024))
+                    {
+                        var f = line.Split(','); decimal t, px, sz;
+                        if (f.Length != 4 || (f[3] != "B" && f[3] != "A") || !decimal.TryParse(f[0], NumberStyles.Number, Inv, out t)
+                            || !decimal.TryParse(f[1], NumberStyles.Number, Inv, out px) || !decimal.TryParse(f[2], NumberStyles.Number, Inv, out sz)) continue;
+                        var time = ExchangeTime.FromUtc(Epoch.AddMilliseconds((double)t), _zone); Bar bar;
+                        if (time < end && (!at.TryGetValue(CandleOf(time), out bar) || px < bar.Low || px > bar.High)) continue;
+                        _bigs.Add(new object[] { t, px, sz, f[3], ++_bigSeq });
+                    }
+                    if (_bigs.Count > MaxBigs) _bigs.RemoveRange(0, _bigs.Count - MaxBigs);
+                    if (_bigs.Count > 0) Log(_bigs.Count + " big trades from before the restart are back on the chart");
+                }
+            }
+
+            DateTime CandleOf(DateTime exchange) { return exchange.Date.AddMinutes((int)(exchange.TimeOfDay.TotalMinutes / _minutes) * _minutes); }
+
+            /// <summary>The big trades of one candle, [price, size, side] (call it with _heatLock held).</summary>
+            List<object[]> BigsOf(DateTime candle)
+            {
+                decimal t0 = UnixMs(ToUtc(candle)), t1 = UnixMs(ToUtc(candle.AddMinutes(_minutes)));
+                return _bigs.Where(x => (decimal)x[0] >= t0 && (decimal)x[0] < t1).Select(x => new object[] { x[1], x[2], x[3] }).ToList();
             }
 
             // ------------------------------------------------------------------ the feed process
@@ -433,11 +517,24 @@ namespace FabioOrderflow.LiveFeed
                     Aggressor = side == "B" ? Side.Long : side == "A" ? Side.Short : Side.None
                 };
                 if (raw.Price <= 0 || raw.Size <= 0 || string.IsNullOrEmpty(raw.Symbol) || raw.Symbol.IndexOf('-') >= 0) return;
+                _sided = raw.Aggressor != Side.None;
                 RollEvent roll; string sym;
                 var tick = _stitch.Add(raw, out roll, out sym);
                 if (roll != null) Roll(roll);
                 if (tick == null) { _ignored++; return; }
                 _feedSymbol = sym;
+                if (!_priceChecked)
+                {
+                    // the history must be this market's: its last price and the first trade can only be a normal move apart
+                    _priceChecked = true;
+                    decimal last = _bars.Count > 0 ? _bars[_bars.Count - 1].Bar.Close : 0m;
+                    if (last > 0 && Math.Abs(tick.Price / last - 1) > 0.10m)
+                    {
+                        string n = string.Format(Inv, "the history ends at {0} but {1} trades at {2}: these are not the same market's prices, the levels from the history are wrong (delete data/{3}.ib.bars.gz, data/ib/{3} and data/live/{3}.live.bars, then run ./setup-ib.sh)", last, sym, tick.Price, _instrument);
+                        _feedNote = _feedNote == "" ? n : n + "; " + _feedNote;
+                        Log("WARNING: " + n);
+                    }
+                }
                 _trades++;
                 _lastTradeUtc = utc;
                 if (_live)
@@ -461,13 +558,21 @@ namespace FabioOrderflow.LiveFeed
             void TakeBigs()
             {
                 var bp = _agg.TakeBigTrades();
-                if (!_live || bp.Count == 0) return;
+                // replayed trades count only when the feed names their aggressor (Databento does; IB's history does not)
+                if ((!_live && !_sided) || bp.Count == 0) return;
+                var lines = new System.Text.StringBuilder();
                 lock (_heatLock)
                     foreach (var x in bp)
                     {
-                        _bigs.Add(new object[] { UnixMs(ToUtc(x.Time)), x.Price, x.Volume, x.Side == Side.Long ? "B" : "A", ++_bigSeq });
-                        if (_bigs.Count > 400) _bigs.RemoveAt(0);
+                        decimal t = UnixMs(ToUtc(x.Time)); string side = x.Side == Side.Long ? "B" : "A";
+                        // a replay after a restart sends again what was recorded live
+                        if (!_live && _bigs.Any(y => (decimal)y[0] == t && (decimal)y[1] == x.Price && (decimal)y[2] == x.Volume && (string)y[3] == side)) continue;
+                        _bigs.Add(new object[] { t, x.Price, x.Volume, side, ++_bigSeq });
+                        lines.Append(string.Format(Inv, "{0},{1},{2},{3}\n", t, x.Price, x.Volume, side));
+                        if (_bigs.Count > MaxBigs) _bigs.RemoveAt(0);
                     }
+                if (lines.Length == 0) return;
+                try { File.AppendAllText(_bigsPath, lines.ToString()); } catch (Exception e) { Log("could not store a big trade: " + e.Message); }
             }
 
             /// <summary>Closes the forming candle (clock, roll, end of feed), with its last big trade.</summary>
@@ -496,13 +601,15 @@ namespace FabioOrderflow.LiveFeed
                 };
                 _book.Replace(side("b"), side("a"));
                 _lastBookUtc = FromNs(Dec(d, "ts"));
+                _lastBookLocal = DateTime.UtcNow;
             }
 
             /// <summary>A new front month: the old contract's last candle ends here, and all history moves by the roll offset.</summary>
             void Roll(RollEvent r)
             {
                 CloseAll(false);
-                File.AppendAllText(_cachePath, BarFile.RollLine(r) + "\n");
+                try { File.AppendAllText(_cachePath, BarFile.RollLine(r) + "\n"); }
+                catch (Exception e) { Log("could not write the live cache: " + e.Message); }
                 decimal adj = Math.Round(r.Offset / _p.TickSize) * _p.TickSize;
                 foreach (var ab in _bars)
                 {
@@ -510,7 +617,10 @@ namespace FabioOrderflow.LiveFeed
                     for (int i = 0; i < ab.Levels.Length; i++) ab.Levels[i] = new PriceLevelVol(ab.Levels[i].Price + adj, ab.Levels[i].Bid, ab.Levels[i].Ask);
                 }
                 _book.Clear();
-                Rebuild();
+                // the chart moves too: its candles, bubbles and heatmap were on the old contract's prices
+                lock (_heatLock) { _heat.Clear(); foreach (var x in _bigs) { x[1] = (decimal)x[1] + adj; x[4] = ++_bigSeq; } }
+                _bridge.NewRun();
+                Rebuild(true, true);
                 Log(string.Format(Inv, "ROLL {0} -> {1}: history moved by {2} ({3})", r.OldSymbol, r.NewSymbol, adj, r.Method));
                 _feedNote = "rolled " + r.OldSymbol + " -> " + r.NewSymbol + " on " + r.TradingDate.ToString("yyyy-MM-dd", Inv);
             }
@@ -570,13 +680,10 @@ namespace FabioOrderflow.LiveFeed
                     bool bookFresh = _book.HasData && _live && (DateTime.UtcNow - _lastBookUtc).TotalSeconds < 10;
                     if (bookFresh) c.Liquidity = _book.Snapshot(c.Close, _p.TickSize, 20, 3, c.Low, c.High);
                     c.Live = _live;
-                    if (_live)
+                    if (_live || _sided)
                     {
                         // the candle's big trades with their price (the same prints as the chart's bubbles), for Laya
-                        decimal t0 = UnixMs(ToUtc(c.Time)), t1 = UnixMs(ToUtc(c.Time.AddMinutes(_minutes)));
-                        lock (_heatLock)
-                            c.BigTrades = _bigs.Where(x => (decimal)x[0] >= t0 && (decimal)x[0] < t1)
-                                               .Select(x => new object[] { x[1], x[2], x[3] }).ToList();
+                        lock (_heatLock) c.BigTrades = BigsOf(c.Time);
                         if (c.Time == b.Bar.Time) c.BigTradeMin = b.BigMin;     // the filter that applied on this candle
                     }
                     _bridge.PublishCandle(c);
@@ -614,8 +721,9 @@ namespace FabioOrderflow.LiveFeed
                 if (_agg != null && _agg.HasPending && (now - _lastTradeLocal).TotalMilliseconds > 30) { _agg.SealPending(); TakeBigs(); }
                 var d = new Dictionary<string, object>
                 {
-                    { "t", UnixMs(now) }, { "source", _source }, { "contract", _feedSymbol }, { "live", _live }, { "last", _lastPx },
+                    { "t", UnixMs(now) }, { "run", _bridge.Run }, { "source", _source }, { "contract", _feedSymbol }, { "live", _live }, { "last", _lastPx },
                     { "lag_ms", double.IsNaN(_lagMs) ? null : (object)(decimal)Math.Round(_lagMs) }, { "tick", _p.TickSize },
+                    { "row_ticks", Math.Max(1, _p.FootprintRowTicks) },       // ticks per footprint row (3 on NQ), as on the candle cards
                     { "heat_ms", _heatMs }, { "candle_minutes", _minutes },
                     { "big_trade_min", _agg == null ? _p.BigTradeMin : _agg.Big.Threshold },     // the filter now (60 for NQ, scaled up above 3 a candle)
                     { "big_trade_base", _p.BigTradeMin }
@@ -624,6 +732,12 @@ namespace FabioOrderflow.LiveFeed
                 _book.CopyTo(bids, asks);
                 if (bids.Count > 0) { d["bid"] = bids[0].Key; d["bid_size"] = bids[0].Value; }
                 if (asks.Count > 0) { d["ask"] = asks[0].Key; d["ask_size"] = asks[0].Value; }
+                // the whole book as of now (the heatmap keeps one sample a second): the dashboard's order book ladder
+                if (_live && _book.HasData)
+                {
+                    Func<List<KeyValuePair<decimal, decimal>>, List<object>> lv = l => l.Select(kv => (object)new List<object> { kv.Key, kv.Value }).ToList();
+                    d["book"] = new Dictionary<string, object> { { "b", lv(bids) }, { "a", lv(asks) }, { "age_ms", Math.Max(0, UnixMs(now) - UnixMs(_lastBookLocal)) } };
+                }
                 // the engine's market map including the forming candle (VWAP and bands, developing value, CVD, delta levels):
                 // the same object /state publishes, here every 250 ms so the chart's forming candle never lags the engine
                 // one snapshot: the profile, VWAP and developing value include exactly the trades the forming candle shows
@@ -667,7 +781,10 @@ namespace FabioOrderflow.LiveFeed
                             Monitor.Wait(_liveSig, left);
                         }
                 }
-                var d = Json.Parse(_liveJson) as Dictionary<string, object> ?? new Dictionary<string, object>();
+                // the snapshot is already JSON: only this reader's new heatmap columns and big trades are added to it
+                string snap;
+                lock (_liveSig) snap = _liveJson;
+                var d = new Dictionary<string, object>();
                 lock (_heatLock)
                 {
                     d["heat"] = _heat.Where(c => (decimal)c["t"] > after).Cast<object>().ToList();
@@ -678,7 +795,8 @@ namespace FabioOrderflow.LiveFeed
                     d["big_trades"] = _bigs.Where(x => bySeq ? (long)x[4] > bafter : (decimal)x[0] > after).Select(x => (object)x.ToList()).ToList();
                     d["big_seq"] = _bigSeq;
                 }
-                return Json.Write(d);
+                string mine = Json.Write(d);
+                return snap.Length > 2 ? snap.Substring(0, snap.Length - 1) + "," + mine.Substring(1) : mine;
             }
 
             void PublishState()

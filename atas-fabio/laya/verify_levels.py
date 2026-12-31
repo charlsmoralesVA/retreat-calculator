@@ -376,7 +376,74 @@ def iso(t) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def check_levels(state: dict, res, find_nodes=None) -> None:
+def check_cards(bars, cards, tick: D, pct: D, rth, res) -> None:
+    """Every candle on the bridge against the bar files at single-tick resolution: OHLC, each footprint cell on the card's
+    rows, and at its close the session's VWAP and its deviation, developing value and CVD (accumulated here from the open)."""
+    want = {str(c.get("time"))[:19]: c for c in cards}
+    days = {}
+    for b in bars:
+        if rth[0] <= b["t"].time() < rth[1]:
+            days.setdefault(b["t"].date(), []).append(b)
+    n = cells = 0
+    bad = {"footprint": [], "session": []}
+    for day in sorted(days):
+        if not any(iso(b["t"]) in want for b in days[day]):
+            continue
+        prof, pv, v, pv2, cvd = {}, D(0), D(0), D(0), D(0)
+        for b in days[day]:
+            for px, (bid, ask) in b["lv"].items():
+                q = bid + ask
+                prof[px] = prof.get(px, D(0)) + q
+                pv += px * q; v += q; pv2 += px * px * q
+            c = want.get(iso(b["t"]))
+            flow = not (c or {}).get("order_flow")
+            if flow:
+                cvd += sum((a - x for x, a in b["lv"].values()), D(0))
+            if c is None:
+                continue
+            n += 1
+            hhmm, bar, ctx = f"{b['t']:%m-%d %H:%M}", c["bar"], c.get("context") or {}
+            if not all(same(bar[k], b[k[0]]) for k in ("open", "high", "low", "close")):
+                bad["footprint"].append(f"{hhmm} O/H/L/C {bar['open']}/{bar['high']}/{bar['low']}/{bar['close']} vs {b['o']}/{b['h']}/{b['l']}/{b['c']}")
+            L = c.get("footprint_ladder") or c.get("volume_by_price")
+            if L:
+                g = int(L.get("ticks_per_row") or 1)
+                exp = {}
+                for px, (bid, ask) in b["lv"].items():
+                    k = int((px / tick).to_integral_value()) // g
+                    x = exp.setdefault(k, [D(0), D(0)])
+                    x[0] += bid; x[1] += ask
+                got = {int(round(float(r[0]) / float(tick))) // g: r for r in L.get("rows_high_to_low") or []}
+                if set(exp) != set(got):
+                    bad["footprint"].append(f"{hhmm} {len(got)} rows on the card, {len(exp)} in the file")
+                else:
+                    cells += 2 * len(exp) if flow else len(exp)
+                    for k, (bid, ask) in exp.items():
+                        r = got[k]
+                        ok = abs(D(str(r[1])) - bid) < D("0.02") and abs(D(str(r[2])) - ask) < D("0.02") if flow and len(r) > 2 \
+                            else abs(D(str(r[1])) - bid - ask) < D("0.05")
+                        if not ok:
+                            bad["footprint"].append(f"{hhmm} row {r[0]}: {r[1:3]} vs {bid}/{ask}")
+                            break
+            if v > 0 and ctx.get("vwap"):
+                w = pv / v
+                sd = max(D(0), pv2 / v - w * w).sqrt()
+                if abs(D(str(ctx["vwap"])) - w) > D("0.011") or abs(D(str(ctx.get("vwap_sd") or 0)) - sd) > D("0.011"):
+                    bad["session"].append(f"{hhmm} VWAP {ctx['vwap']} ± {ctx.get('vwap_sd')} vs {w:.2f} ± {sd:.2f}")
+                va = value_area(prof, tick, pct)
+                if va and ctx.get("developing_poc") and not all(same(ctx.get(f"developing_{k}"), va[k]) for k in ("poc", "vah", "val")):
+                    bad["session"].append(f"{hhmm} value {ctx.get('developing_poc')}/{ctx.get('developing_vah')}/{ctx.get('developing_val')} vs {va['poc']}/{va['vah']}/{va['val']}")
+            if flow and ctx.get("session_cumulative_delta") is not None and abs(D(str(ctx["session_cumulative_delta"])) - cvd) > D("0.5"):
+                bad["session"].append(f"{hhmm} CVD {ctx['session_cumulative_delta']} vs {cvd}")
+    if not n:
+        res("skip", "footprint cells", "no candle on the bridge is in the bar files yet")
+        return
+    f, s = bad["footprint"], bad["session"]
+    res("FAIL" if f else "ok", "footprint cells", f"{cells} bid / ask cells and the prices of {n} candles = the bar files" + (f"; {len(f)} wrong: {' | '.join(f[:3])}" if f else ""))
+    res("FAIL" if s else "ok", "at each close", f"VWAP ± σ, developing value and CVD at the close of {n} candles recomputed tick by tick" + (f"; {len(s)} wrong: {' | '.join(s[:3])}" if s else ""))
+
+
+def check_levels(state: dict, res, find_nodes=None, cards=None) -> None:
     feed = state.get("feed") or {}
     hf, cf = feed.get("history_file") or "", feed.get("cache_file") or ""
     if not (hf or cf):
@@ -408,6 +475,9 @@ def check_levels(state: dict, res, find_nodes=None) -> None:
         bars = bars[:n_engine]                          # candles that closed after the state was read
     res("ok", "history", f"{len(bars)} candles from the bar files = the engine's" + (f"; {note}" if note else "") + f" ({files})"
         + (f"; last {iso(bars[-1]['t'])}" if bars else ""))
+
+    if cards:
+        check_cards(bars, cards, tick, D(p["valueareapct"]), rth, res)
 
     in_cash = bool(state.get("in_cash_session"))
     r = replay(bars, tick, rth, p, in_cash, forming)
@@ -514,8 +584,8 @@ def check_levels(state: dict, res, find_nodes=None) -> None:
     if find_nodes is not None:
         exp = [(px, k) for px, k, _ in find_nodes({float(px): v for px, v in prior["prof"].items()}, float(tick))]
         got = [(round(float(x["price"]), 2), x["kind"]) for x in mm.get("volume_nodes_prior_session") or []]
-        res("ok" if exp == got else "FAIL", "prior nodes", f"{prior['date']}: " + (", ".join(f"{k} {px:g}" for px, k in exp) or "none")
-            + ("" if exp == got else f"; the bridge says {', '.join(f'{k} {px:g}' for px, k in got) or 'none'}"))
+        res("ok" if exp == got else "FAIL", "prior nodes", f"{prior['date']}: " + (", ".join(f"{k} {px:.10g}" for px, k in exp) or "none")
+            + ("" if exp == got else f"; the bridge says {', '.join(f'{k} {px:.10g}' for px, k in got) or 'none'}"))
 
     if in_cash:
         sides = {"Inside": {"Vah": "Short", "Val": "Long", "Poc": "None"}, "AcceptedAbove": {"Poc": "Long", "Vah": "None", "Val": "None"},

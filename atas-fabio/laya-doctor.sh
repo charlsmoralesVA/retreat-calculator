@@ -71,6 +71,17 @@ for p in 8766 8770; do
     else todo "port $p is used by another program: Laya needs it"; fi
   else ok "port $p free"; fi
 done
+DUTY=$(curl -s -m 2 "http://localhost:8770/local/runner?after=999999999" 2>/dev/null | "$PY" -c 'import json, sys
+try:
+    v = json.load(sys.stdin)
+    print("on" if v.get("running") else "other " + str(v["elsewhere"]) if v.get("elsewhere") else "off")
+except Exception:
+    pass' 2>/dev/null)
+case "$DUTY" in
+  on) ok "Laya is on duty" ;;
+  other*) ok "Laya is on duty, started outside the dashboard (process ${DUTY#other })" ;;
+  off) note "Laya is off duty: press Start Laya on the dashboard when you want her to read the candles" ;;
+esac
 
 echo "6. Interactive Brokers"
 if [ -d "/Applications/IB Gateway" ] || ls -d "$HOME"/Applications/IB\ Gateway* /Applications/IB\ Gateway* "$HOME"/Jts >/dev/null 2>&1; then

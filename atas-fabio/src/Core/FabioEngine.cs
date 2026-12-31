@@ -30,6 +30,23 @@ namespace FabioOrderflow.Core
         public DateTime LastBarTime;
         /// <summary>Every reference level Fabio's method looks at (developing value, value ladder, nodes, VWAP bands, CVD, IB, overnight, London).</summary>
         public MarketMap Map = new MarketMap();
+        /// <summary>Where each of Fabio's models stands on the last closed candle (empty before the first one of the session).</summary>
+        public List<ModelStatus> Models = new List<ModelStatus>();
+        /// <summary>The closed candle the models were checked on, and its session (before today's first closed candle: the last one's).</summary>
+        public DateTime ModelsAsOf, ModelsSession;
+    }
+
+    /// <summary>One of Fabio's models on the last closed candle: its closest reading, and how often its rules were all met today.</summary>
+    public sealed class ModelStatus
+    {
+        public string Model = "", Description = "";
+        /// <summary>true: the engine trades it (set-ups for Laya's decision); false: on watch until it is backtested.</summary>
+        public bool On;
+        /// <summary>The reading with most of its required rules met; null when the model sees no pattern on this candle.</summary>
+        public SetupEvaluation Best;
+        public int MetToday;
+        public DateTime LastMet;
+        public Side LastSide;
     }
 
     /// <summary>
@@ -102,6 +119,7 @@ namespace FabioOrderflow.Core
             _signalsThisSession = 0; _lastSignalRth = -1000; _lastSignalAbsorb = -1;
             _pending.Clear(); _pendingCards.Clear(); _last = null;
             _priorNodes = new List<VolumeNode>(); _valueHistory = new List<SessionValue>();
+            _models.Clear(); _modelsSession = DateTime.MinValue;
             ResetOvernight(); _onStats = new LevelSet(); _lonHas = false; _onCacheIndex = -2;
         }
 
@@ -366,9 +384,9 @@ namespace FabioOrderflow.Core
         /// lists those whose rules are met (all rules met), so Laya sees them. They never become set-ups and never
         /// change the targets of the switched-on models.
         /// </summary>
-        private List<SetupEvaluation> Shadow(ModelContext mc, int k, decimal price)
+        private List<SetupEvaluation> Shadow(ModelContext mc, int k, decimal price, List<SetupEvaluation> all)
         {
-            var res = new List<SetupEvaluation>();
+            var res = all;
             var extra = new List<Zone>();
             extra.AddRange(ModelZones(k, price, false));
             if (!_p.UseCompositionZones) extra.AddRange(ZoneEngine.CompositionZones(_comp, _auction));
@@ -388,6 +406,37 @@ namespace FabioOrderflow.Core
             // for one-candle triggers it is already over when the candle closes)
             return res.Where(e => e.RequiredCount > 0 && e.AllRequiredMet)
                       .OrderByDescending(e => e.AllRequiredMet).ThenByDescending(e => e.Score).Take(4).ToList();
+        }
+
+        private readonly List<ModelStatus> _models = new List<ModelStatus>();
+        private DateTime _modelsAsOf, _modelsSession;
+        /// <summary>ZoneReaction at the levels the engine does not trade yet (delta levels, 3-month value): its own line on the monitor.</summary>
+        private const string WatchedZones = "ZoneReaction (delta and 3-month levels)";
+
+        /// <summary>
+        /// Keeps, for every model, its closest reading on the candle that just closed and how often all its rules were met
+        /// today: `traded` are the switched-on models' readings, `watched` the switched-off ones'.
+        /// </summary>
+        private void TrackModels(List<SetupEvaluation> traded, List<SetupEvaluation> watched, int k, decimal price)
+        {
+            if (_modelsSession != _rthKey[k]) { _models.Clear(); _modelsSession = _rthKey[k]; }
+            if (_models.Count == 0)
+            {
+                foreach (var m in ModelRegistry.All) _models.Add(new ModelStatus { Model = m.Name, Description = m.Description, On = m.IsEnabled(_p) });
+                if (!_p.UseDeltaLevels || !_p.UseCompositionZones)
+                    _models.Insert(1, new ModelStatus { Model = WatchedZones, Description = "The same battle of orders at today's delta (sniper) levels and the 3-month value edges." });
+            }
+            _modelsAsOf = _rth[k].Time;
+            foreach (var st in _models)
+            {
+                var own = st.Model == WatchedZones ? watched.Where(e => e.Model == "ZoneReaction")
+                        : (st.On ? traded : watched).Where(e => e.Model == st.Model);
+                st.Best = own.Where(e => e.RequiredCount > 0)
+                             .OrderByDescending(e => e.AllRequiredMet)
+                             .ThenByDescending(e => (double)e.RequiredMetCount / e.RequiredCount)
+                             .ThenBy(e => Math.Abs((e.Zone != null ? e.Zone.Price : e.Entry) - price)).FirstOrDefault();
+                if (st.Best != null && st.Best.AllRequiredMet) { st.MetToday++; st.LastMet = _modelsAsOf; st.LastSide = st.Best.Side; }
+            }
         }
 
         private List<SetupEvaluation> _lastWatch = new List<SetupEvaluation>();
@@ -432,8 +481,10 @@ namespace FabioOrderflow.Core
 
             if (closed && !Lean)
             {
-                _lastWatch = _p.ShadowModels ? Shadow(mc, k, price) : new List<SetupEvaluation>();
+                var readings = new List<SetupEvaluation>();
+                _lastWatch = _p.ShadowModels ? Shadow(mc, k, price, readings) : new List<SetupEvaluation>();
                 foreach (var w in _lastWatch) w.Closed = true;
+                TrackModels(considered, readings, k, price);
             }
 
             string gate = "";
@@ -579,6 +630,7 @@ namespace FabioOrderflow.Core
                 st.Vwap = v > 0 ? pv / v : 0;
             }
             st.Map = BuildMap(st, inRth);
+            if (_models.Count > 0) { st.Models = _models; st.ModelsAsOf = _modelsAsOf; st.ModelsSession = _modelsSession; }
             return st;
         }
 

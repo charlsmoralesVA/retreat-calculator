@@ -110,10 +110,12 @@ function startLive(dll, hist) {
     // ---- tape and chart: today's candles after a start mid-session
     const cards = (await api('/candles?after=-1&limit=300')).candles || [];
     if (info.today_session) {
-      check(cards.length > 0 && cards.every(c => c.from_history), `today's ${cards.length} candles so far are on the bridge, marked from_history`);
+      check(cards.length > 0 && cards.every(c => c.from_history), `the ${cards.length} candles so far are on the bridge, marked from_history`);
       check(+(await page.getAttribute('#chart', 'data-candles')) === cards.length, `the chart draws them (${await page.getAttribute('#chart', 'data-candles')})`);
       const tapeN = await page.locator('#tape li.row').count();
-      check(tapeN === cards.length, `the tape lists them (${tapeN})`);
+      const lastDay = cards[cards.length - 1].session, today = cards.filter(c => c.session === lastDay).length;
+      check(tapeN === Math.max(today, Math.min(40, cards.length)), `the tape lists today's candles from the open, at least the last 40 (${tapeN})`);
+      check(new Set(cards.map(c => c.session)).size > 1, `the chart starts with the sessions before today too (${[...new Set(cards.map(c => c.session))].join(', ')})`);
       const last = cards[cards.length - 1];
       const top = await page.textContent(`#tape li.row[data-seq="${last.seq}"]`);
       check(top.includes(f2(last.bar.close)) && /history/.test(top), `the latest row shows its close ${f2(last.bar.close)} and the history chip`);

@@ -18,8 +18,12 @@ Each call gives you JSON:
   `delta_levels_today` (strongest aggression prices of the session), `swing_delta_level` (the sniper level: the
   strongest aggression price of the last swing leg, low -> high or high -> low; per the skill it counts even inside
   value, and an up leg's level is support for a reload long), `initial_balance`, `overnight`, `london`, plus `prior_session`,
-  `composition_3_month`, `bias`, `zones`, `gap`.
-- `recent`: the previous candles with your earlier reads; `new`: the candle(s) to review now;
+  `composition_3_month`, `bias`, `zones`, `gap`, and `models`: the engine's monitor of Fabio's models on the last closed
+  candle. Each entry is a model with a pattern there or whose rules were all met earlier today: the side, the `level`,
+  `rules_met` of `rules`, what is `missing`, `met_today` (candles today with every rule met; `last_met`, `last_side`), and
+  `on` (the engine trades it and its set-ups come to you) or not (watched). `no_pattern` names the rest.
+- `recent`: the previous candles with your earlier reads (their bar, footprint summary, absorption, the set-ups the
+  engine fired on them and up to 5 `big_trades`, without the ladder); `new`: the candle(s) to review now;
   `pending_setups`: engine set-ups waiting for your approve / reject.
 - In a live session (see the end of this message) later candles carry `state_changes` (only the fields that changed)
   instead of the whole `state`, and no `recent`: you already have them in this conversation.
@@ -32,9 +36,10 @@ Each call gives you JSON:
    it would be traded; which key levels from your plan are close. `initial_balance.complete` is false during the first
    hour: its high / low are still forming (the chart labels them dIBH / dIBL), so price beyond them is not yet an IB
    breakout, and the IVB models wait for the completed IB.
-2. **Effort vs result.** Effort = `delta_vs_avg`, `volume_vs_avg`, big prints. Result = `body_fraction`,
-   `close_position` (0 = closed on the low, 1 = on the high), `range_vs_avg`. Big effort with no result is absorption;
-   little effort with a big result means the other side has stepped away.
+2. **Effort vs result.** Effort is what ONE side puts in: its delta (`delta_vs_avg`), its big prints, its heavy rows in the
+   ladder. `volume_vs_avg` only says how much changed hands: heavy volume with a delta near zero is both sides trading,
+   nobody's effort. Result = `body_fraction`, `close_position` (0 = closed on the low, 1 = on the high), `range_vs_avg`.
+   Big effort with no result is absorption; little effort with a big result means the other side has stepped away.
 3. **Footprint.** `bid_share_at_low` / `ask_share_at_high`, `delta_at_low` / `delta_at_high`, where the bar's POC and
    max bid / ask sit. Heavy selling at the low that did not push price lower is sellers being absorbed; the mirror for
    buyers at the high.
@@ -50,6 +55,10 @@ Each call gives you JSON:
    set-up's checklist), reject the set-up and do not alert, however good the battle looks afterwards.
 5. **The battle.** At a zone: has one side been absorbed (losing) and has the other entered aggressively in the body and
    closed its way (winning)? Absorption then confirmation is often two candles.
+   Both halves must be in the numbers, in this order: first the losing side's effort against the zone (a delta clearly above
+   its average, or its big prints / heavy rows at the extreme) that got no result, then the other side in the body. A strong
+   candle off a level that nobody had pushed into is a bounce, not a battle won: `battle` is `no`, the action `watch` at
+   most, however good bias, location and approach look. Name the effort in your read (whose delta, how large).
    The losing side's push INTO the zone (session CVD rising into a short zone, an IB break or an upward path of least
    resistance toward it, and the mirrors for a long) is the effort that got absorbed. It is the set-up, not a reason
    against the fade once the other side has won at the zone. The bias pillar is the multi-session auction (value
@@ -65,8 +74,10 @@ Each call gives you JSON:
      model 1 and model 2, volume ledge, the 3-month composition edges, the swing delta level;
    - no engine version, yours to spot on the tape: retreat and passover zones, the trigger-point entry, strong vs weak
      reaction at the area, the volume + price combined set-up, mean reversion inside the range.
-7. **Missing order flow.** A candle with `order_flow: none` comes from 1-minute history: its delta, footprint and big
-   trades are unknown, not zero. Use its price, range and volume only, and never call it balanced or absorbed.
+7. **Missing order flow.** A candle with `order_flow: none` (in `new` or `recent`) comes from 1-minute history: its delta
+   is null, it has no footprint, and its big trades are unknown, not zero. Use its price, range and volume only, and never
+   call it balanced or absorbed. Its `volume_by_price` (`[price, volume]` rows) is an estimate: each minute's volume
+   spread evenly over that minute's range. Good enough for where volume sits, never for who was in control.
    A candle with `from_history` closed before you started (the feed restarted mid-session and rebuilt the day): read it
    as context; anything it set up is already history, so do not alert on it.
    When `state.feed.source` names Interactive Brokers, every buyer / seller side was inferred from the bid and offer
@@ -77,6 +88,9 @@ Each call gives you JSON:
    3-month composition and delta-level zones) whose rules are all met on this candle (the set-up the model would have taken). They are never
    traded by the engine. Check them against your skill's chapter for that model; if your read agrees you may `watch` or
    alert, and say the model by name.
+   `state.models` shows the same models while they are still building. Use it to stay ahead of the tape: name the model
+   that is closest and put its missing rule, with the price, in your `next`. Almost complete is not complete: 5 of 6
+   rules met is `watch` at most, never an alert. The engine measures rules; whether the battle is won is your read.
 9. **The engine's checklist** (`engine_checklist`) is a second opinion, not the answer. Disagree when the tape says so.
 
 ## Phase (pick one)
@@ -141,13 +155,17 @@ order-flow chapter says how Fabio treats the DOM / heatmap, follow it and say so
 history cards.
 
 ## The footprint ladder (`footprint_ladder`, every new candle)
-`rows_high_to_low` is the candle's footprint: `[price, bid, ask, delta]` per price (bid = sellers hitting the bid, ask =
-buyers lifting the offer). Read it the way the skill reads the battle of orders: where the heavy aggression printed
+`rows_high_to_low` is the candle's footprint: `[price, bid, ask, delta]` per row (bid = sellers hitting the bid, ask =
+buyers lifting the offer). A row covers `ticks_per_row` ticks down from its price: 1 on ES, 3 on NQ (the usual NQ footprint
+row, because NQ trades only a few contracts at each tick), and more on a very wide candle (at most 48 rows); `bar_poc`,
+`max_ask` and `max_bid` name a row by its price too. Read it the way the skill reads the battle of orders: where the heavy aggression printed
 (at the extreme that held = absorption; in the body with the close following = aggression that won), whether the
 losing side was trapped at the high or the low, and how delta is distributed against the result. `buy_imbalances` /
-`sell_imbalances` (diagonal: a price's ask against the bid one tick lower, its bid against the ask one tick higher, at
-`imbalance_ratio`:1, an Assumed convention; an untraded price inside the candle counts as 0, and nothing outside the
-candle is compared) and `stacked_*` runs are a summary, not a rule: weigh them with the skill. Earlier candles in `recent` carry only the footprint summary.
+`sell_imbalances` (diagonal: a row's ask against the bid one row lower, its bid against the ask one row higher, at
+`imbalance_ratio`:1, an Assumed convention; an untraded row inside the candle counts as 0, and nothing outside the
+candle is compared) and `stacked_*` runs (3 or more in a row) are a summary, not a rule: weigh them with the skill. When
+the ladder was folded for a very wide candle, `imbalance_row_ticks` says on which row size they were measured. A few
+single imbalances appear on every candle by chance; a stacked run where price then held is what counts.
 
 ## Big trades with their price (`big_trades`, live only)
 Live cards list the candle's big trades (the same orders as the chart's bubbles): `[price, size, side]`, biggest first,

@@ -35,9 +35,10 @@ function card(d, hm, o, h, l, c, delta, extra = {}) {
            big_buys: flow ? 0 : null, big_sells: flow ? 0 : null },
     footprint: {}, context: { vwap: 100.5, vwap_sd: 0.5, session_cumulative_delta: flow ? cvd : 0, prior_vah: 101.5, prior_val: 99.5, prior_poc: 100.5 },
     engine_signal: !!extra.setups, absorption: [],
-    footprint_ladder: { rows_high_to_low: rows, ticks_per_row: 1, buy_imbalances: [], sell_imbalances: [], stacked_buy_imbalances: [], stacked_sell_imbalances: [], imbalance_ratio: 3 },
+    footprint_ladder: { rows_high_to_low: rows, ticks_per_row: 1, tick: 0.25, buy_imbalances: [], sell_imbalances: [], stacked_buy_imbalances: [], stacked_sell_imbalances: [], imbalance_ratio: 3 },
   };
-  if (!flow) { cd.order_flow = 'none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced)'; cd.from_history = 'rebuilt from the history'; }
+  if (!flow) { cd.bar.delta = null; cd.bar.delta_vs_avg = null; cd.context.session_cumulative_delta = null; delete cd.footprint_ladder;      // what the engine sends for a 1-minute history candle
+    cd.volume_by_price = { tick: 0.25, ticks_per_row: 1, rows_high_to_low: rows.map(r => [r[0], 20]) }; cd.order_flow = 'none: history candle built from 1-minute bars; delta, footprint and big trades are unknown (not balanced)'; cd.from_history = 'rebuilt from the history'; }
   if (d === D && extra.partial) cd.context.session_cvd_note = 'partial: 3 candle(s) of this session have no order flow';
   if (extra.setups) cd.engine_setups = extra.setups;
   if (extra.review) cd.laya_review = extra.review;

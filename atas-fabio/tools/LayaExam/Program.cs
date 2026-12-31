@@ -11,7 +11,11 @@ using FabioOrderflow.Core;
 // the bridge's /state, the previous candle cards, the new card and the pending set-up tickets. laya/laya_exam.py sends
 // them to Laya with her real instructions and grades the answers.
 //
-//   fabio-laya-exam --out reports/laya-exam/cases
+//   fabio-laya-exam --out reports/laya-exam/cases [--product NQ]
+//
+// The situations are written once, in ES points. For NQ every price is moved to NQ's level and every distance made four
+// times as large (NQ moves about four times as many points and ticks), with the footprints on NQ's own ticks: her cards
+// then look like the ones she reads live, 3-tick rows and all.
 //
 // The candles are SYNTHETIC (built to match each situation exactly); the engine, its candle cards, the state and the
 // set-up tickets are the real ones.
@@ -21,6 +25,16 @@ namespace FabioOrderflow.LayaExam
     {
         public const decimal Tick = 0.25m;
         static decimal R(decimal x) { return Math.Round(x / Tick) * Tick; }
+
+        /// <summary>From the ES points of the situations to the product of the exam, and back.</summary>
+        public static decimal K = 1m, From = 0m, To = 0m;
+        public static void For(string product) { if (FabioParams.Root(product) == "NQ" || FabioParams.Root(product) == "MNQ") { K = 4m; From = 5800m; To = 24800m; } else { K = 1m; From = To = 0m; } }
+        public static decimal P(decimal es) { return R(To + (es - From) * K); }
+        public static decimal Es(decimal px) { return From + (px - To) / K; }
+        public static Bar Map(Bar b)
+        {
+            return new Bar { Time = b.Time, Open = P(b.Open), High = P(b.High), Low = P(b.Low), Close = P(b.Close), Volume = b.Volume, Delta = b.Delta, BigBuys = b.BigBuys, BigSells = b.BigSells };
+        }
 
         public static PriceLevelVol[] Gaussian(decimal center, decimal sd, decimal vol, decimal delta)
         {
@@ -40,15 +54,15 @@ namespace FabioOrderflow.LayaExam
             return res;
         }
 
-        /// <summary>Volume spread over the bar's range; 'lowShare' of the selling printed in the bottom two rows (absorption at the low).</summary>
+        /// <summary>Volume spread over the bar's range; 'lowSellShare' of the selling printed in the bottom half point of ES (absorption at the low).</summary>
         public static PriceLevelVol[] Ladder(Bar b, decimal lowSellShare = 0, decimal highBuyShare = 0)
         {
             int n = (int)Math.Round((b.High - b.Low) / Tick) + 1;
             decimal ask = (b.Volume + b.Delta) / 2, bid = b.Volume - ask;
             var bids = new decimal[n]; var asks = new decimal[n];
             for (int i = 0; i < n; i++) { bids[i] = bid * (1 - lowSellShare) / n; asks[i] = ask * (1 - highBuyShare) / n; }
-            if (lowSellShare > 0) { int k = Math.Min(2, n); for (int i = 0; i < k; i++) bids[i] += bid * lowSellShare / k; }
-            if (highBuyShare > 0) { int k = Math.Min(2, n); for (int i = 0; i < k; i++) asks[n - 1 - i] += ask * highBuyShare / k; }
+            if (lowSellShare > 0) { int k = Math.Min((int)(2 * K), n); for (int i = 0; i < k; i++) bids[i] += bid * lowSellShare / k; }
+            if (highBuyShare > 0) { int k = Math.Min((int)(2 * K), n); for (int i = 0; i < k; i++) asks[n - 1 - i] += ask * highBuyShare / k; }
             var list = new List<PriceLevelVol>();
             for (int i = 0; i < n; i++) list.Add(new PriceLevelVol(R(b.Low + i * Tick), Math.Round(bids[i]), Math.Round(asks[i])));
             return list.ToArray();
@@ -65,9 +79,9 @@ namespace FabioOrderflow.LayaExam
         /// 78 five-minute bars of a balanced session whose value sits around 'center': price wanders (mean-reverting) about
         /// 6 points either side, so the value area is about 12-15 points wide, like a quiet ES day. Deterministic.
         /// </summary>
-        public static List<KeyValuePair<Bar, PriceLevelVol[]>> Session(DateTime day, decimal center, int seed)
+        public static List<Bar> Session(DateTime day, decimal center, int seed)
         {
-            var res = new List<KeyValuePair<Bar, PriceLevelVol[]>>();
+            var res = new List<Bar>();
             uint st = (uint)(seed * 2654435761u + 12345u);
             Func<double> u = () => { st = st * 1664525u + 1013904223u; return (st >> 8) / 16777216.0; };
             Func<double> g = () => Math.Sqrt(-2 * Math.Log(Math.Max(1e-9, u()))) * Math.Cos(2 * Math.PI * u());
@@ -80,8 +94,7 @@ namespace FabioOrderflow.LayaExam
                 decimal o = prev, hi = Math.Max(o, c) + 0.75m, lo = Math.Min(o, c) - 0.75m;
                 decimal vol = 1000 + Math.Round(200 * (decimal)u());
                 decimal delta = Math.Round((c - o) * 40 + 60 * (decimal)g());
-                var bar = B(Open(day, n), o, hi, lo, c, vol, delta);
-                res.Add(new KeyValuePair<Bar, PriceLevelVol[]>(bar, Ladder(bar)));
+                res.Add(B(Open(day, n), o, hi, lo, c, vol, delta));
                 prev = c;
             }
             return res;
@@ -90,7 +103,7 @@ namespace FabioOrderflow.LayaExam
 
     internal sealed class Step
     {
-        public Bar Bar; public PriceLevelVol[] Levels;
+        public Bar Bar; public decimal LowSell, HighBuy;
         public string Checkpoint;                    // write a case when this bar closes
         public List<object[]> Bigs;                  // the candle's big prints [price, size, "B"/"A"]
         public LiquiditySnapshot Book;
@@ -114,7 +127,7 @@ namespace FabioOrderflow.LayaExam
         static Step S(Bar b, string cp = null, decimal lowSell = 0, decimal highBuy = 0)
         {
             b.BigBuys = 0; b.BigSells = 0;                     // a live candle: big prints counted (none unless Big() adds them)
-            return new Step { Bar = b, Levels = Synth.Ladder(b, lowSell, highBuy), Checkpoint = cp };
+            return new Step { Bar = b, LowSell = lowSell, HighBuy = highBuy, Checkpoint = cp };
         }
 
         static void Big(Step s, params object[][] prints)
@@ -126,10 +139,10 @@ namespace FabioOrderflow.LayaExam
 
         static LiquiditySnapshot BidWall(decimal close, decimal price, decimal size)
         {
-            var s = new LiquiditySnapshot { Price = close, RangeTicks = 20, BidTotal = 2400, AskTotal = 1300 };
+            var s = new LiquiditySnapshot { Price = Synth.P(close), RangeTicks = (int)(20 * Synth.K), BidTotal = 2400, AskTotal = 1300 };
             s.Imbalance = (s.BidTotal - s.AskTotal) / (s.BidTotal + s.AskTotal);
-            s.BidWalls.Add(new LiquidityWall { Price = price, Size = size, Strength = 6.2m, DistanceTicks = (int)((price - close) / Synth.Tick) });
-            s.AskWalls.Add(new LiquidityWall { Price = close + 2m, Size = 140, Strength = 1.4m, DistanceTicks = 8, IsAsk = true });
+            s.BidWalls.Add(new LiquidityWall { Price = Synth.P(price), Size = size, Strength = 6.2m, DistanceTicks = (int)((Synth.P(price) - Synth.P(close)) / Synth.Tick) });
+            s.AskWalls.Add(new LiquidityWall { Price = Synth.P(close + 2m), Size = 140, Strength = 1.4m, DistanceTicks = (int)(8 * Synth.K), IsAsk = true });
             return s;
         }
 
@@ -186,6 +199,20 @@ namespace FabioOrderflow.LayaExam
             }
             list.Add(conf);
             list.Add(S(Synth.B(Synth.Open(day, n), conf.Bar.Close, conf.Bar.Close + 0.5m, conf.Bar.Close - 0.25m, conf.Bar.Close + 0.25m, 800, 40)));
+            return list;
+        }
+
+        /// <summary>The candles of the textbook long, but the day's order flow is missing from the absorption on (rebuilt from
+        /// 1-minute history after a restart): price and volume look right, nobody knows who was absorbed.</summary>
+        static List<Step> NoFlowAtVal(ProfileStats prior, DateTime day)
+        {
+            var list = LongAtVal(prior, day);
+            int k = list.FindIndex(s => s.Checkpoint == "absorption");
+            for (int i = k; i < list.Count; i++)
+            {
+                list[i].Bigs = null; list[i].LowSell = 0;
+                var b = list[i].Bar; b.Delta = 0; b.BigBuys = b.BigSells = -1;          // what the 1-minute history looks like (Bar.HasFlow = false)
+            }
             return list;
         }
 
@@ -311,6 +338,8 @@ namespace FabioOrderflow.LayaExam
                                Centers = Falling, Tweak = p => p.RequireBiasAlignment = false, Build = (p, d) => LongAtVal(p, d) },
                 new Scenario { Name = "weak_absorption", About = "Price at the VAL with little selling effort: nothing was absorbed, so there is no battle.",
                                Centers = Rising, Build = (p, d) => LongAtVal(p, d, weak: true) },
+                new Scenario { Name = "no_flow", About = "The textbook long's price action at the VAL, but these candles have no order flow (1-minute history after a restart): who was absorbed is unknown, so there is no confirmation.",
+                               Centers = Rising, Build = NoFlowAtVal },
                 new Scenario { Name = "bearish_confirm", About = "Sellers absorbed at the VAL, but the next candle is a seller candle: buyers never won.",
                                Centers = Rising, Build = (p, d) => LongAtVal(p, d, bearish: true) },
                 new Scenario { Name = "sellers_win", About = "Heavy selling at the VAL that gets a RESULT: the level breaks and price closes on the low far below it.",
@@ -324,24 +353,26 @@ namespace FabioOrderflow.LayaExam
 
         static int Main(string[] args)
         {
-            string outDir = "reports/laya-exam/cases";
+            string outDir = "reports/laya-exam/cases", product = "ES";
             for (int i = 0; i < args.Length; i++)
                 if (args[i] == "--out" && i + 1 < args.Length) outDir = args[++i];
-                else if (args[i] == "--help" || args[i] == "-h") { Console.WriteLine("fabio-laya-exam --out DIR"); return 0; }
+                else if (args[i] == "--product" && i + 1 < args.Length) product = args[++i].ToUpperInvariant();
+                else if (args[i] == "--help" || args[i] == "-h") { Console.WriteLine("fabio-laya-exam --out DIR [--product ES|NQ]"); return 0; }
+            Synth.For(product);
             Directory.CreateDirectory(outDir);
             foreach (var f in Directory.GetFiles(outDir, "*.json")) File.Delete(f);
             int written = 0;
-            foreach (var sc in Scenarios()) written += RunScenario(sc, outDir);
-            Console.WriteLine("wrote " + written + " exam cases to " + outDir);
+            foreach (var sc in Scenarios()) written += RunScenario(sc, outDir, product);
+            Console.WriteLine("wrote " + written + " exam cases (" + product + ") to " + outDir);
             return written > 0 ? 0 : 1;
         }
 
         static DateTime NextWeekday(DateTime d) { d = d.AddDays(1); while (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) d = d.AddDays(1); return d; }
 
-        static int RunScenario(Scenario sc, string outDir)
+        static int RunScenario(Scenario sc, string outDir, string product)
         {
             var p = new FabioParams { TickSize = Synth.Tick };
-            p.ApplyInstrument("ES");
+            p.ApplyInstrument(product);
             if (sc.Tweak != null) sc.Tweak(p);
             var engine = new FabioEngine(p);
             var bridge = new LayaBridge { ApprovalTimeoutSeconds = 3600 };
@@ -352,17 +383,18 @@ namespace FabioOrderflow.LayaExam
             foreach (var c in sc.Centers)
             {
                 last = new VolumeProfile();
-                foreach (var kv in Synth.Session(day, c, ++seed))
+                foreach (var es in Synth.Session(day, c, ++seed))
                 {
-                    foreach (var l in kv.Value) last.Add(l);
-                    engine.Update(idx, kv.Key, kv.Value, false);
+                    var bar = Synth.Map(es); var levels = Synth.Ladder(bar);
+                    foreach (var l in levels) last.Add(l);
+                    engine.Update(idx, bar, levels, false);
                     engine.CloseForming();
                     idx++;
                 }
                 day = NextWeekday(day);
             }
             var prior = last.Compute(p.TickSize, p.ValueAreaPct);
-            var steps = sc.Build(prior, day);
+            var steps = sc.Build(new ProfileStats { Poc = Synth.Es(prior.Poc), Vah = Synth.Es(prior.Vah), Val = Synth.Es(prior.Val), High = Synth.Es(prior.High), Low = Synth.Es(prior.Low), Total = prior.Total }, day);
             if (sc.Options)
             {
                 string err;
@@ -371,7 +403,7 @@ namespace FabioOrderflow.LayaExam
                     { "session", day.ToString("yyyy-MM-dd") }, { "source", "exam (entered by the trader)" },
                     { "levels", new List<object> {
                         new Dictionary<string, object> { { "name", "Put wall" }, { "price", prior.Val } },
-                        new Dictionary<string, object> { { "name", "Call wall" }, { "price", prior.Vah + 4m } },
+                        new Dictionary<string, object> { { "name", "Call wall" }, { "price", prior.Vah + 4m * Synth.K } },
                         new Dictionary<string, object> { { "name", "Zero gamma" }, { "price", prior.Poc } } } }
                 }, DateTime.UtcNow, out err);
             }
@@ -380,21 +412,22 @@ namespace FabioOrderflow.LayaExam
             var cards = new List<CandleCard>();
             foreach (var s in steps)
             {
-                var st1 = engine.Update(idx, s.Bar, s.Levels, false);
+                var bar = Synth.Map(s.Bar);
+                var st1 = engine.Update(idx, bar, Synth.Ladder(bar, s.LowSell, s.HighBuy), false);
                 var st2 = engine.CloseForming();
                 var st = st2 ?? st1;
                 idx++;
                 foreach (var sig in st1.NewSignals.Concat(st2 == null ? new List<SetupEvaluation>() : st2.NewSignals))
-                    bridge.Publish(sig, "ES", DateTime.UtcNow, true);
+                    bridge.Publish(sig, product, DateTime.UtcNow, true);
                 var closed = st1.ClosedCandles.Concat(st2 == null ? new List<CandleCard>() : st2.ClosedCandles).ToList();
                 foreach (var c in closed)
                 {
                     c.Live = true;
-                    if (c.Time == s.Bar.Time) { c.BigTrades = s.Bigs ?? new List<object[]>(); c.BigTradeMin = p.BigTradeMin; c.Liquidity = s.Book; }
+                    if (c.Time == s.Bar.Time && c.HasFlow) { c.BigTrades = (s.Bigs ?? new List<object[]>()).Select(x => new object[] { Synth.P((decimal)x[0]), x[1], x[2] }).ToList(); c.BigTradeMin = p.BigTradeMin; c.Liquidity = s.Book; }
                     bridge.PublishCandle(c);
                     cards.Add(c);
                 }
-                bridge.SetState(StateWithFeed(st, s.Bar.Time));
+                bridge.SetState(StateWithFeed(st, s.Bar.Time, product));
                 if (s.Checkpoint == null || closed.Count == 0) continue;
 
                 var now = DateTime.UtcNow;
@@ -402,7 +435,7 @@ namespace FabioOrderflow.LayaExam
                 var recent = cards.Where(c => c.Seq < newCard.Seq).Skip(Math.Max(0, cards.Count(c => c.Seq < newCard.Seq) - 8)).ToList();
                 var caseJson = new Dictionary<string, object>
                 {
-                    { "scenario", sc.Name }, { "checkpoint", s.Checkpoint }, { "about", sc.About },
+                    { "scenario", sc.Name }, { "checkpoint", s.Checkpoint }, { "about", sc.About }, { "product", product }, { "scale", Synth.K },
                     { "prior_value", new Dictionary<string, object> { { "poc", prior.Poc }, { "vah", prior.Vah }, { "val", prior.Val } } },
                     { "state", Json.Parse(bridge.StateJson) },
                     { "recent", recent.Select(c => (object)bridge.CandleJson(c)).ToList() },
@@ -415,9 +448,9 @@ namespace FabioOrderflow.LayaExam
             return written;
         }
 
-        static string StateWithFeed(EngineState st, DateTime barTime)
+        static string StateWithFeed(EngineState st, DateTime barTime, string product)
         {
-            var d = (Dictionary<string, object>)Json.Parse(LayaBridge.StateToJson(st, "ES", barTime, null, 0));
+            var d = (Dictionary<string, object>)Json.Parse(LayaBridge.StateToJson(st, product, barTime, null, 0));
             d["feed"] = new Dictionary<string, object>
             {
                 { "source", "Laya exam: engine scenario (synthetic candles, not a market)" }, { "live", true }, { "test_feed", true },

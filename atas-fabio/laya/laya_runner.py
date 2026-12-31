@@ -38,6 +38,8 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import one_laya  # noqa: E402
+from cards import compact, for_laya, state_for_laya  # noqa: E402
 from laya_session import (EarlyVerdict, LimitError, SessionTimeout, WarmSession, base_args,  # noqa: E402
                           claude_env, extract_json, reply_error)
 
@@ -72,17 +74,6 @@ class Bridge:
             return d
 
 
-def compact(card: dict) -> dict:
-    """A recent candle without the long checklist, plus Laya's earlier read of it."""
-    c = {k: card[k] for k in ("seq", "time", "bar", "footprint", "engine_signal") if k in card}
-    ctx = card.get("context", {})
-    c["zone"] = {k: ctx.get(k) for k in ("nearest_zone", "nearest_zone_price", "distance_to_zone_ticks", "approach")}
-    r = card.get("laya_review")
-    if r:
-        c["your_read"] = {k: r.get(k) for k in ("phase", "action", "read")}
-    return c
-
-
 def pending_payload(pending: list) -> list:
     return [{"id": t["id"], "status": t["status"], "setup": {k: t["setup"].get(k) for k in
                                                            ("side", "tag", "entry", "stop", "target", "rr", "checklist_text")}}
@@ -102,7 +93,7 @@ def build_prompt(instructions: str, skill_command: str, state: dict, recent: lis
         "plan": plan or "no plan for today yet",
         "state": state,
         "recent": [compact(c) for c in recent],
-        "new": new,
+        "new": [for_laya(c) for c in new],
         "pending_setups": pending_payload(pending),
     }
     head = (skill_command.strip() + "\n\n") if skill_command else ""
@@ -111,7 +102,7 @@ def build_prompt(instructions: str, skill_command: str, state: dict, recent: lis
 
 def session_message(s: WarmSession, state: dict, recent: list, new: list, pending: list, plan=None) -> str:
     """A candle for the warm session: the new candle(s) and pending set-ups, and only the state that changed."""
-    payload = {"new": new, "pending_setups": pending_payload(pending)}
+    payload = {"new": [for_laya(c) for c in new], "pending_setups": pending_payload(pending)}
     if s.full_next or s.sent_state is None:
         payload["plan"] = plan or "no plan for today yet"
         payload["state"] = state
@@ -297,6 +288,11 @@ def main() -> int:
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, _terminate)          # Stop from the desk app or Ctrl+C: leave at once, even mid-wait
 
+    mine = one_laya.take(a.bridge)                     # held until this process ends
+    if mine is None:
+        log(f"another Laya (process {one_laya.reader(a.bridge) or '?'}) already reads the candles of {a.bridge}: only one at a time. "
+            "Stop her first (Stop Laya on the dashboard, ./laya-service.sh stop, or Ctrl+C in her Terminal).")
+        return one_laya.ALREADY_READING
     try:
         return run(a, bridge, cmd, instructions, stop)
     except KeyboardInterrupt:
@@ -447,21 +443,50 @@ def _run(a, bridge, cmd, instructions, stop, state_box) -> int:
     return 0
 
 
+def engine_restarted(reply: dict, box: dict) -> bool:
+    """The engine (or its feed's contract) started over since the last candle Laya read: another run id, or, from a bridge
+    without one, candle numbers that went back. The same candles can have other numbers now."""
+    if reply.get("run") and box.get("run"):
+        return reply["run"] != box["run"]
+    return int(reply.get("last_seq", -1)) < int(box["after"])
+
+
+def find_place(bridge, box) -> None:
+    """After a restart of the engine: carry on after the last candle she read, found by its time (never silent because the new
+    numbers are lower, never the same candle twice because they are higher)."""
+    info = bridge.call("GET", "/candles?after=-1&limit=300")
+    box["run"] = info.get("run")
+    t = box.get("read_time")
+    done = [c["seq"] for c in info.get("candles") or [] if t and str(c.get("time")) <= t]
+    box["after"] = max(done) if done else None                 # None: as on first contact
+    s = box["reader"].session() if box.get("reader") is not None else None
+    if s is not None:
+        s.full_next = True                                     # the whole picture again: nothing she was sent before counts
+    log("the engine restarted; " + (f"carrying on after the candle of {t[11:16]} (seq {box['after']})" if done else "starting with its latest candle"))
+
+
 def step(a, bridge, cmd, instructions, box):
     """One loop: wait for candles, keep the pre-market plan current, have Laya read the new candles."""
     if box["after"] is None:
         info = bridge.call("GET", "/candles?limit=1")
         if info.get("ok") is False:
             raise urllib.error.URLError(info.get("error", "bridge error"))
-        box["after"] = int(info.get("last_seq", -1)) - 1      # start with a read of the latest closed candle
-        log(f"connected; reviewing from seq {box['after'] + 1}")
+        box["run"] = info.get("run")
+        last = (info.get("candles") or [{}])[-1]
+        today = session_and_time(bridge.call("GET", "/state").get("last_bar_exchange_time"))[0]
+        old = bool(last.get("session") and today and str(last["session"]) < today)
+        box["after"] = int(info.get("last_seq", -1)) - (0 if old else 1)      # start with a read of the latest closed candle of this session
+        log(f"connected; reviewing from seq {box['after'] + 1}" + (f" (the candles on the chart are from {last['session']}: waiting for today's first)" if old else ""))
     after = box["after"]
     w = bridge.call("GET", f"/candles/wait?after={after}&timeout=20", timeout=40)
+    if w.get("last_seq") is not None and engine_restarted(w, box):
+        find_place(bridge, box)
+        return
     new = w.get("candles", [])
 
     plan = None
     if not a.no_plan:
-        st0 = bridge.call("GET", "/state")
+        st0 = state_for_laya(bridge.call("GET", "/state"))
         cur = (bridge.call("GET", "/plan").get("plan") or {})
         session, minute = session_and_time(st0.get("last_bar_exchange_time"))
         latest = str(new[-1].get("session")) if new else None
@@ -484,8 +509,9 @@ def step(a, bridge, cmd, instructions, box):
         new = new[-a.max_batch:]
 
     recent = bridge.call("GET", f"/candles?after={max(-1, new[0]['seq'] - a.context - 1)}&limit={a.context + len(new)}").get("candles", [])
-    recent = [c for c in recent if c["seq"] < new[0]["seq"]][-a.context:]
-    state = bridge.call("GET", "/state")
+    # the approach into a level is this session's: yesterday's last candles are on the chart, not in her recent candles
+    recent = [c for c in recent if c["seq"] < new[0]["seq"] and c.get("session") == new[0].get("session")][-a.context:]
+    state = state_for_laya(bridge.call("GET", "/state"))
     pending = bridge.call("GET", "/setups?status=pending&limit=5").get("setups", [])
     span = f"seq {new[0]['seq']}" + (f"-{new[-1]['seq']}" if len(new) > 1 else "")
     log(f"candle {span} closed ({new[-1].get('time', '')}); Laya is reading it" + (f" + {len(pending)} pending set-up(s)" if pending else ""))
@@ -577,7 +603,7 @@ def step(a, bridge, cmd, instructions, box):
         note = f"Laya could not review this candle: {str(e)[:400]}"
         bridge.call("POST", f"/candles/{new[-1]['seq']}/review", {"read": note, "phase": "error", "action": "wait", "by": "laya"})
         log("  " + note)
-    box["after"] = new[-1]["seq"]
+    box["after"], box["read_time"] = new[-1]["seq"], str(new[-1].get("time") or "") or box.get("read_time")
     box["reviewed"] = True
 
 

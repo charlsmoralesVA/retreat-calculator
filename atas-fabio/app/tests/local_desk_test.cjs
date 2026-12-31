@@ -38,6 +38,8 @@ function raw(method, p, headers, body) {
     ok((await raw('GET', '/local/info', { Host: 'evil.example:' + DESK })).status === 403, 'a foreign Host header is refused (DNS rebinding)');
     ok((await raw('POST', '/local/runner/start', { Host: 'localhost:' + DESK, 'Content-Type': 'application/json' }, '{}')).status === 403, 'a POST without the desk header is refused');
     ok((await raw('POST', '/local/runner/start', { Host: 'localhost:' + DESK, 'X-Laya-Desk': '1', Origin: 'https://evil.example' }, '{}')).status === 403, 'a POST from another web page is refused');
+    const junk = []; for (const b of ['[1,2]', '"text"', '42', 'null', '{broken', '\u0000\u0001']) junk.push((await raw('POST', '/local/ask', { Host: 'localhost:' + DESK, 'X-Laya-Desk': '1', 'Content-Type': 'application/json' }, b)).status);
+    ok(junk.every(x => x === 400), `a POST whose body is not a JSON object is answered with an error, not a crash (${junk.join(' ')})`);
     ok((await raw('GET', '/reports/../../etc/passwd', { Host: 'localhost:' + DESK })).status === 404, 'no path traversal in reports');
 
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -62,15 +64,23 @@ function raw(method, p, headers, body) {
     await page.click('#tape li');
     ok(await until(async () => (await page.$$('#footprint tr')).length > 2, 5000), 'footprint ladder of the selected candle shown');
     ok((await page.textContent('#map')).includes('Options levels (gamma)'), 'practice gamma levels shown in the market map');
-    await page.click('#optForm summary');
+    await page.click('#tabs [data-tab="map"]'); await page.click('#optForm summary');
     await page.fill('#optCall', '9999.25'); await page.fill('#optPut', '9000'); await page.fill('#optZero', '');
     await page.click('#optSave');
     ok(await until(async () => (await page.textContent('#map')).includes('Call wall 9999.25'), 8000), 'gamma levels saved from the dashboard reach the bridge and come back in the state');
-    await page.click('#askBtn');
+    await page.click('#tabs [data-tab="laya"]'); await page.click('#askBtn');
     ok(await until(async () => /Fake Laya: sellers were absorbed/.test(await page.textContent('#answer')), 20000), 'Ask Laya answers through Claude Code (fake here)');
 
     await page.click('#startBtn');
     ok(await until(async () => (await page.textContent('#layaText')) === 'Laya: off duty', 10000), 'Stop Laya stops the runner');
+
+    // a Laya started outside this dashboard (a Terminal, the pm2 service): shown as on duty, and no second one can be started
+    const other = spawn('python3', ['-c', 'import sys, time; sys.path.insert(0, "laya"); import one_laya; f = one_laya.take(sys.argv[1]); print("held" if f else "busy", flush=True); time.sleep(60)', 'http://localhost:' + BRIDGE], { cwd: REPO });
+    const elsewhere = await until(async () => (await page.textContent('#layaText')) === 'Laya: on duty (started outside this dashboard)', 8000);
+    const greyed = await page.$eval('#startBtn', b => b.disabled && b.textContent === 'Start Laya' && /process \d+/.test(b.title));
+    other.kill();
+    const freed = await until(async () => (await page.textContent('#layaText')) === 'Laya: off duty' && !(await page.$eval('#startBtn', b => b.disabled)), 8000);
+    ok(elsewhere && greyed && freed, 'a Laya started elsewhere shows as on duty and greys out Start; once she stops, Start works again');
 
     const rp = await browser.newPage();
     await rp.goto('http://localhost:' + DESK + '/reports/');

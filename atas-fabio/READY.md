@@ -5,7 +5,7 @@ Everything below is installed by `bootstrap-mac.sh` and tested (`dotnet run --pr
 
 **Without ATAS: live Interactive Brokers data (about $12–22 a month).** `./setup-ib.sh` once (with IB Gateway logged in), then
 `./start-laya.sh --ib`. Tick-by-tick trades and the 10-level book feed the same engine. The dashboard shows a live heatmap,
-the forming candle and its footprint 4 times a second. See [`IB_GUIDE.md`](IB_GUIDE.md).
+the order book, the forming candle and its footprint 10 times a second. See [`IB_GUIDE.md`](IB_GUIDE.md).
 
 **Without ATAS: live Databento data.** `./setup-databento.sh` once, then `./start-laya.sh --databento`. The same engine,
 bridge, dashboard and Laya run on live CME trades and the order book, and each candle closes on the clock 0.25 s after

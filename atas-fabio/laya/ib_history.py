@@ -21,6 +21,7 @@ import argparse
 import csv
 import datetime as dt
 import gzip
+import os
 import sys
 import time
 from decimal import Decimal
@@ -85,8 +86,10 @@ def fetch_day(ib, c, day: dt.date, cache: Path, refresh: bool):
     complete = session_end_utc(day) <= dt.datetime.now(UTC) - dt.timedelta(minutes=5)
     if complete:
         cache.mkdir(parents=True, exist_ok=True)
-        with f.open("w", newline="") as fh:
+        part = f.with_suffix(".part")                       # written whole, then named: stopping half-way never leaves half a day
+        with part.open("w", newline="") as fh:
             csv.writer(fh).writerows(rows)
+        os.replace(part, f)
     return rows, True
 
 
@@ -141,16 +144,19 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=4001)
     ap.add_argument("--client-id", type=int, default=32)
     ap.add_argument("--out", default="")
+    ap.add_argument("--cache", default="", help="where the downloaded days are kept (default data/ib/<product>)")
     ap.add_argument("--pace", type=float, default=10.5, help="seconds between IB requests (IB allows about 60 per 10 minutes)")
     a = ap.parse_args()
     try:
+        import ib_async
         from ib_async import IB, Future, StartupFetchNONE
     except ImportError:
         print("The IB client is missing: pip3 install -U ib_async")
         return 3
+    fake = bool(getattr(ib_async, "__fake__", False))          # the test stand-in: its made-up days never go where the real ones are kept
     product = a.product.upper()
     out = Path(a.out or ROOT / "data" / f"{product}.ib.bars.gz")
-    cache = ROOT / "data" / "ib" / product
+    cache = Path(a.cache) if a.cache else out.parent / "ib-test" / product if fake else ROOT / "data" / "ib" / product
     tick = Decimal(TICK.get(product, "0.25"))
 
     ib = IB()
@@ -208,13 +214,15 @@ def main() -> int:
         prev_c, prev_rows = c, rows
     ib.disconnect()
     out.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(out, "wt", encoding="utf-8") as fh:
+    part = out.with_name(out.name + ".part")                # written whole, then named: the live engine never reads half a file
+    with gzip.open(part, "wt", encoding="utf-8") as fh:
         fh.write("#FABIO-BARS 1\n")
-        fh.write(f"#instrument={product} tick={D(tick)} minutes=5 tz=America/New_York source=ib-1min-even-spread synthetic=false\n")
+        fh.write(f"#instrument={product} tick={D(tick)} minutes=5 tz=America/New_York source=ib-1min-even-spread synthetic={'true' if fake else 'false'}\n")
         for r in rolls:
             fh.write(r + "\n")
         for line in lines:
             fh.write(line + "\n")
+    os.replace(part, out)
     print(f"History: {len(lines)} five-minute bars over {len(days)} trading days -> {out} ({requests} IB requests; rolls: {len(rolls)})")
     return 0
 

@@ -176,6 +176,50 @@ namespace FabioOrderflow.Core
             return new StreamReader(s, Encoding.UTF8);
         }
 
+        /// <summary>
+        /// A bar file that grows line by line (the live cache) can end in half a line after a crash, a full disk or a power cut,
+        /// and the next candle would be glued to it. Keeps every whole, readable line and moves the damaged original aside.
+        /// everyLine = false looks at the end of the file only (cheap, done at every start). Returns what was done, null if nothing.
+        /// </summary>
+        public static string Mend(string path, bool everyLine)
+        {
+            long size = new FileInfo(path).Length;
+            bool cut = false;
+            if (size > 0) using (var s = File.OpenRead(path)) { s.Seek(-1, SeekOrigin.End); cut = s.ReadByte() != '\n'; }
+            if (size > 0 && !cut && !everyLine) return null;
+            string aside = path + ".damaged-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", Inv), tmp = path + ".tmp";
+            for (int k = 2; File.Exists(aside); k++) aside = path + ".damaged-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", Inv) + "-" + k;
+            int kept = 0, dropped = 0; bool readable = false;
+            if (size > 0)
+                using (var r = new StreamReader(path, Encoding.UTF8))
+                using (var w = new StreamWriter(tmp, false, new UTF8Encoding(false)))
+                {
+                    string line = r.ReadLine(), next; decimal tick = 0; int no = 1;
+                    readable = line == Magic && !(cut && r.Peek() < 0);
+                    if (readable) w.Write(line + "\n");
+                    for (line = r.ReadLine(); readable && line != null; line = next)
+                    {
+                        next = r.ReadLine(); no++;
+                        bool ok = !(next == null && cut);
+                        if (ok && everyLine)
+                            try
+                            {
+                                if (line.StartsWith("#")) { int i = line.IndexOf(" tick=", StringComparison.Ordinal); if (i > 0) tick = decimal.Parse(line.Substring(i + 6).Split(' ')[0], Inv); }
+                                else if (line.StartsWith("B")) ParseBar(line, tick, no);
+                                else if (line.StartsWith("R")) { var f = line.Split(','); DateTime.ParseExact(f[1], "yyyy-MM-dd", Inv); decimal.Parse(f[4], Inv); }
+                                else ok = line.Length == 0;
+                            }
+                            catch (Exception) { ok = false; }
+                        if (ok) { w.Write(line + "\n"); if (line.StartsWith("B")) kept++; } else dropped++;
+                    }
+                }
+            if (readable && dropped == 0) { File.Delete(tmp); return null; }
+            File.Move(path, aside);
+            if (readable) File.Move(tmp, path); else if (File.Exists(tmp)) File.Delete(tmp);
+            return readable ? dropped + " damaged line(s) left out, " + kept + " candles kept (the original is " + Path.GetFileName(aside) + ")"
+                            : "not readable: moved to " + Path.GetFileName(aside) + ", starting a new one";
+        }
+
         /// <summary>Streams the file: the header first (via the out callback), then rolls and bars in file order.</summary>
         public static IEnumerable<object> ReadAll(TextReader r, Action<BarFileHeader> onHeader)
         {

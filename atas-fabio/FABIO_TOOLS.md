@@ -58,9 +58,9 @@ Legend:
 | The other side wins in the body of the candle (closes their way) | All plans | **Rule** | Yes |
 | Effort vs result on the approach (the reactor filter: struggle = good, effortless explosion = skip) | All plans | **Rule** | Yes |
 | Footprint at the candle's high / low (the losing side's heavy prints at the extreme) | All plans (cluster / footprint chart) | **Confluence** | Yes: bid / ask share and delta at the high and low |
-| The full footprint (bid x ask at every price, diagonal imbalances, stacked runs) | All plans (cluster / footprint chart) | Data for Laya (imbalance ratio Assumed 3:1) | Yes: `footprint_ladder` on every new candle; the dashboard's Footprint panel |
-| Big trades ("bubbles"): about 60-75 contracts on 5 minutes; scale up if more than 3 per candle | **PLUS and up** (Big Trades) | **Confluence**: filter 60, auto-scaled; live only, not in history | Yes: `big_buys`, `big_sells` |
-| Order book / heatmap (resting bids and offers) | All plans (DOM, Heatmap) | **Context** (not in SKILL.md, so never a rule): walls near price, imbalance, walls pulled or eaten since the last candle; live only | Yes: `liquidity` on every live candle; on the dashboard tape. With `--ib` / `--databento`: a live heatmap panel (10 levels each side, 1 s columns, 45 min) plus the forming candle and its live footprint, 4 updates a second ([`IB_GUIDE.md`](IB_GUIDE.md)) |
+| The full footprint (bid x ask at every price, diagonal imbalances, stacked runs); rows of 3 ticks on NQ, 1 on ES | All plans (cluster / footprint chart) | Data for Laya (imbalance ratio Assumed 3:1) | Yes: `footprint_ladder` on every new candle; the dashboard's Footprint panel |
+| Big trades ("bubbles"): about 60-75 contracts on 5 minutes; scale up if more than 3 per candle | **PLUS and up** (Big Trades) | **Confluence**: filter 60, auto-scaled; seen live, and the day's are kept through a restart; not in downloaded history | Yes: `big_buys`, `big_sells` |
+| Order book / heatmap (resting bids and offers) | All plans (DOM, Heatmap) | **Context** (not in SKILL.md, so never a rule): walls near price, imbalance, walls pulled or eaten since the last candle; live only | Yes: `liquidity` on every live candle; on the dashboard tape. With `--ib` / `--databento`: the live heatmap (behind the candles, as its own view, or split under them; 10 levels each side, 1 s columns, 45 min), the order-book ladder, the forming candle and its live footprint, 10 updates a second ([`IB_GUIDE.md`](IB_GUIDE.md)) |
 | Session cumulative delta | All plans (Cumulative Delta) | **Map** | Yes |
 | Stop just beyond the zone; target at the prior control level / POC / value edge, or about 1:2 | Order management with real futures: **PRO and up** | **Rule**: bracket order, flat at 16:00 | Yes: sees entry / stop / target, approves or rejects |
 | Trapped participants (reload vs rejection) | All plans | **Yes, `Trapped` model** (off until backtested; rules from the skill's principle, numbers Assumed) | Yes: `model_watch` on the card when its rules are met |
@@ -68,12 +68,10 @@ Legend:
 ### Supplementary (deep-charts) and the trend models
 | Tool | ATAS plan | Engine | Laya |
 |---|---|---|---|
-| Delta print | All plans have the data | **No**: definition is in the missing reference | No |
-| Deep-effort / best-effort algo, path of least resistance, range charts (40 / 80 range) | Range charts: **PLUS and up** | **No**; the engine is tested on 5-minute bars only | No |
 | Momentum and reload-trend models | All plans have the data | **Yes: `MomentumTrend` (~1:1, as quoted) and `ReloadTrend`**, off until backtested; align their Assumed numbers with `brain/04` on the Mac | Yes: in her reads, and `model_watch` on the card when their rules are met |
 | 3-month composition value edges as trade zones | All plans | **Yes** (`UseCompositionZones`, off until backtested) | Yes: `model_watch` |
 | Locked-value, stair and gap models | All plans have the data | **Yes: `LockedValue`, `Stair`, `GapFill`**, off until backtested. Built from the names in SKILL.md in auction terms (Assumed): check them against `brain/04` on the Mac | Yes: in her reads, and `model_watch` when their rules are met |
-| Band squeeze, explosion rule, delta print, deep effort | All plans have the data | **Yes: `BandSqueeze`, `Explosion`, `DeltaPrint`, `DeepEffort`**, off until backtested. SKILL.md gives "don't diddle in the middle" and "path of least resistance"; the rest is a reading (Assumed), on time bars rather than range charts: check against `brain/03`/`brain/04` | Yes: `model_watch`, plus `in_compression` and `path_of_least_resistance` on every card |
+| Band squeeze, explosion rule, delta print, deep effort (path of least resistance) | All plans have the data; range charts (40 / 80 range): **PLUS and up** | **Yes: `BandSqueeze`, `Explosion`, `DeltaPrint`, `DeepEffort`**, off until backtested. SKILL.md gives "don't diddle in the middle" and "path of least resistance"; the rest is a reading (Assumed), on time bars rather than range charts: check against `brain/03`/`brain/04` | Yes: `model_watch`, plus `in_compression` and `path_of_least_resistance` on every card |
 | IVB Model 1 (profile-framed) and Model 2 (orderflow-confirmed) | All plans have the data | **Yes: `IVB-1`, `IVB-2`**, off until backtested. Stated: the two models and a statistical protection level / target (~65-70% quoted). Assumed: the frame (IB vs prior POC, no value edge in the way), protection = IB midpoint, target = 1 IB range | Yes: `model_watch` |
 | Volume ledge | All plans have the data | **Yes: `VolumeLedge`** (edge of a volume shelf in the prior profile, defended on the retest), off; reading Assumed | Yes: `model_watch` |
 
@@ -100,9 +98,10 @@ START and PLUS show futures on a 15-minute delay, so they cannot be used to trad
 
 ## 5. What limits accuracy today
 1. **The engine's models.** Laya reads every candle with the full new skill (`favio-orderflow-scalp`, on the Mac), so
-   she can apply all of Fabio's models in her reads. The engine (automatic set-ups, backtests) has ZoneReaction and a
-   provisional IVB so far; each further model is added from the skill's `brain/04` chapter by Claude on the Mac,
-   following `MODELS_GUIDE.md`, then compared and tuned with `./backtest.sh models` / `sweep`.
+   she can apply all of Fabio's models in her reads. The engine watches all 15 models on every closed candle (the
+   dashboard's Models tab shows the rules each has met), but only ZoneReaction makes set-ups. The others are built from
+   the names and principles in `SKILL.md`, with their numbers Assumed, so they stay off until they are aligned with the
+   skill's `brain/04` chapter on the Mac (`MODELS_GUIDE.md`) and compared on real trades with `./backtest.sh models`.
 2. **The thresholds are mine, not Fabio's**: absorption and confirmation multipliers, zone tolerance, node detection,
    which swing to profile. Tune them on the trial with the history totals.
 3. **Not yet compiled against the real ATAS** or run on real market data; that happens on your Mac on trial day 1.

@@ -529,6 +529,7 @@ namespace FabioOrderflow.Tests
             IvbLedgeTests.Run();
             HistoryTests.Run();
             LiveHistoryTests.Run();
+            RestartTests.Run();
             Console.WriteLine("\n{0} passed, {1} failed", T.Passed, T.Failed);
             return T.Failed == 0 ? 0 : 1;
         }

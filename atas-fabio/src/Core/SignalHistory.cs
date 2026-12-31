@@ -80,6 +80,20 @@ namespace FabioOrderflow.Core
             try { if (!string.IsNullOrEmpty(Dir)) Directory.CreateDirectory(Dir); } catch (Exception) { /* best effort */ }
         }
 
+        /// <summary>A candle whose read is already in the history (the engine restarted): not recorded a second time.</summary>
+        public void AlreadyReviewed(int seq) { _reviewed.Add(seq); }
+
+        /// <summary>After a restart: the day's events so far, from its file, for the dashboard's signal history.</summary>
+        public int LoadSession(DateTime session)
+        {
+            int n = 0;
+            foreach (var line in LayaBridge.TailLines(FilePath(session), 32 * 1024 * 1024))
+                try { var e = Json.Parse(line) as Dictionary<string, object>; if (e != null && e.ContainsKey("kind") && e["kind"] is string) { _recent.Add(e); n++; } }
+                catch (FormatException) { /* a line cut by a crash */ }
+            if (_recent.Count > MaxRecent) _recent.RemoveRange(0, _recent.Count - MaxRecent);
+            return n;
+        }
+
         public string FilePath(DateTime session)
         {
             return Path.Combine(Dir ?? "", string.Format(Inv, "history-{0}-{1:yyyy-MM-dd}.jsonl", Instrument, session));
@@ -552,7 +566,7 @@ namespace FabioOrderflow.Core
         {
             var missing = new List<object>();
             int buyImb = 0, sellImb = 0, stackedB = 0, stackedS = 0;
-            if (c.Ladder != null && c.Ladder.Length > 0)
+            if (c.HasFlow && c.Ladder != null && c.Ladder.Length > 0)
             {
                 var lj = c.LadderJson();
                 buyImb = ((List<decimal>)lj["buy_imbalances"]).Count; sellImb = ((List<decimal>)lj["sell_imbalances"]).Count;
@@ -568,12 +582,12 @@ namespace FabioOrderflow.Core
             if (c.IbHigh == 0) missing.Add("initial_balance");
             var tools = new Dictionary<string, object>
             {
-                { "order_flow", c.HasFlow }, { "delta", c.Delta }, { "delta_vs_avg", Math.Round(c.DeltaVsAvg, 2) }, { "session_cvd", c.SessionCvd },
+                { "order_flow", c.HasFlow }, { "delta", c.HasFlow ? (object)c.Delta : null }, { "delta_vs_avg", c.HasFlow ? (object)Math.Round(c.DeltaVsAvg, 2) : null }, { "session_cvd", c.SessionCvd },
                 { "big_buys", c.BigBuys < 0 ? null : (object)c.BigBuys }, { "big_sells", c.BigSells < 0 ? null : (object)c.BigSells },
-                { "footprint_rows", c.Ladder == null ? 0 : c.Ladder.Length }, { "buy_imbalances", buyImb }, { "sell_imbalances", sellImb },
+                { "footprint_rows", c.Ladder == null || !c.HasFlow ? 0 : c.Ladder.Length }, { "buy_imbalances", buyImb }, { "sell_imbalances", sellImb },
                 { "stacked_buy", stackedB }, { "stacked_sell", stackedS },
-                { "bid_share_at_low", Math.Round(c.BidShareAtLow, 2) }, { "ask_share_at_high", Math.Round(c.AskShareAtHigh, 2) },
-                { "delta_at_low", c.DeltaAtLow }, { "delta_at_high", c.DeltaAtHigh }, { "bar_poc", c.BarPoc },
+                { "bid_share_at_low", c.HasFlow ? (object)Math.Round(c.BidShareAtLow, 2) : null }, { "ask_share_at_high", c.HasFlow ? (object)Math.Round(c.AskShareAtHigh, 2) : null },
+                { "delta_at_low", c.HasFlow ? (object)c.DeltaAtLow : null }, { "delta_at_high", c.HasFlow ? (object)c.DeltaAtHigh : null }, { "bar_poc", c.BarPoc },
                 { "book", c.Liquidity == null ? null : (object)new Dictionary<string, object>
                     {
                         { "bid_walls", c.Liquidity.BidWalls.Count }, { "ask_walls", c.Liquidity.AskWalls.Count }, { "imbalance", Math.Round(c.Liquidity.Imbalance, 2) },

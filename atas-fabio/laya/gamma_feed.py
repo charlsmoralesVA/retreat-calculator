@@ -193,10 +193,10 @@ def to_es(levels: dict, spot, es, symbol: str, when: str = ""):
         raise RuntimeError("cannot convert index levels to futures prices yet (no live futures price from the bridge, or no index price from FlashAlpha)")
     ratio = es / spot
     if symbol.upper().startswith(("NDX", "SPX")) and not (BASIS[0] <= ratio - 1 <= BASIS[1]):
-        raise RuntimeError(f"{symbol} {spot:g} against futures {es:g} is a {100 * (ratio - 1):+.2f} % premium, outside what carry explains "
+        raise RuntimeError(f"{symbol} {spot:.10g} against futures {es:.10g} is a {100 * (ratio - 1):+.2f} % premium, outside what carry explains "
                            f"({100 * BASIS[0]:+.1f} % .. {100 * BASIS[1]:+.1f} %): FlashAlpha's index price looks stale, levels not posted")
     return ({k: round(v * ratio * 4) / 4 for k, v in levels.items()},
-            f"FlashAlpha {symbol} x {ratio:.4f} (futures {es:g} / {symbol} {spot:g}{' at ' + when if when else ''})")
+            f"FlashAlpha {symbol} x {ratio:.4f} (futures {es:.10g} / {symbol} {spot:.10g}{' at ' + when if when else ''})")
 
 
 def pair_futures(bridge: str, ts):
@@ -224,13 +224,13 @@ def once(a, key: str, post: bool) -> bool:
         if post:
             raise
         print(f"FlashAlpha {a.symbol} levels (index prices; converted to ES once the live feed runs): "
-              + ", ".join(f"{n} {p:g}" for n, p in levels.items()))
+              + ", ".join(f"{n} {p:.10g}" for n, p in levels.items()))
         return True
     today = (dt.datetime.now(NY) if NY else dt.datetime.now()).strftime("%Y-%m-%d")
     stamp = (dt.datetime.now(NY) if NY else dt.datetime.now()).strftime("%H:%M")
     body = {"session": today, "source": f"{source}, fetched {stamp} New York",
             "levels": [{"name": n, "price": p} for n, p in sorted(conv.items(), key=lambda kv: -kv[1])]}
-    print(time.strftime("%H:%M:%S"), source + ": " + ", ".join(f"{n} {p:g}" for n, p in conv.items()), flush=True)
+    print(time.strftime("%H:%M:%S"), source + ": " + ", ".join(f"{n} {p:.10g}" for n, p in conv.items()), flush=True)
     if post:
         http_json(a.bridge.rstrip("/") + "/options", body=body, timeout=5)
     return True

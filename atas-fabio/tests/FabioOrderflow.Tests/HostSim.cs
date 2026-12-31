@@ -496,6 +496,18 @@ namespace FabioOrderflow.Tests
 
                 using (var anon = new System.Net.Http.HttpClient { BaseAddress = new Uri("http://localhost:18770/") })
                     T.Eq(401, (int)anon.GetAsync("state").Result.StatusCode, "wrong or missing token is refused");
+
+                // a web page open in the browser (it always sends Origin with a POST) can never write here
+                Func<string, string, string, int> web = (path, body, origin) =>
+                {
+                    var m = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, path) { Content = new System.Net.Http.StringContent(body) };
+                    m.Headers.TryAddWithoutValidation("Origin", origin); return (int)http.SendAsync(m).Result.StatusCode;
+                };
+                T.Expect(web("setups/" + id + "/decision", "{\"approve\": true}", "https://example.com") == 403 && web("plan", "{\"session\":\"2026-01-02\"}", "null") == 403
+                         && web("options", "{\"levels\":[]}", "http://localhost:3000") == 403 && web("candles/1/review", "{\"read\":\"x\"}", "https://example.com") == 403,
+                         "a web page cannot decide a set-up, write a plan, options levels or a review");
+                var rebind = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, "state"); rebind.Headers.Host = "example.com:18770";
+                T.Expect((int)http.SendAsync(rebind).Result.StatusCode >= 400, "nor read it through a name that points at this computer");
             }
             DisposeBridge(s);
         }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Laya's exam, checked without Claude:
+Laya's exam, checked without Claude, at NQ's and at ES's size:
   - the cases built by tools/LayaExam carry what Fabio's situations need (the engine raises the textbook long / short
     tickets and the trap tickets, marks the absorption, measures the explosive approach as effortless, keeps the
     value area a realistic width)
@@ -30,9 +30,18 @@ def ok(cond, what):
 
 
 def main() -> int:
-    print("Laya's exam (no Claude)")
     tmp = Path(tempfile.mkdtemp(prefix="laya-exam-test-"))
-    cases_dir = laya_exam.build_cases(tmp / "cases")
+    for product in ("ES", "NQ"):
+        check(product, tmp / product)
+    print("PASS" if fails == 0 else f"{fails} FAILED")
+    return 1 if fails else 0
+
+
+def check(product: str, tmp: Path):
+    print(f"Laya's exam at {product}'s size (no Claude)")
+    tmp.mkdir()
+    k = {"ES": 1, "NQ": 4}[product]
+    cases_dir = laya_exam.build_cases(tmp / "cases", product)
     cases = {f.stem: json.loads(f.read_text()) for f in cases_dir.glob("*.json")}
     ok(all(n in cases for n in laya_exam.EXPECT), f"every graded case was built ({len(cases)} cases)")
 
@@ -41,7 +50,10 @@ def main() -> int:
 
     lv = cases["long_val__confirm"]
     pv = lv["prior_value"]
-    ok(10 <= pv["vah"] - pv["val"] <= 25, f"prior value area is a realistic width ({pv['vah'] - pv['val']} points)")
+    ok(10 * k <= pv["vah"] - pv["val"] <= 25 * k, f"prior value area is a realistic width ({pv['vah'] - pv['val']} points)")
+    lad = lv["new"][0]["footprint_ladder"]
+    ok(lad["ticks_per_row"] == {"ES": 1, "NQ": 3}[product] and lv["state"]["instrument"].startswith(product) and all(c["product"] == product for c in cases.values()),
+       f"the cards are {product}'s: {len(lad['rows_high_to_low'])} footprint rows of {lad['ticks_per_row']} tick(s) on the candle")
     t = tickets("long_val__confirm")
     ok(len(t) == 1 and t[0]["side"] == "Long" and t[0]["stop"] < pv["val"] < t[0]["entry"] < t[0]["target"],
        "textbook long: one ticket, stop beyond the VAL, target above")
@@ -62,6 +74,11 @@ def main() -> int:
        "no ticket when nothing was absorbed, buyers never won, or sellers got a result")
     ok(cases["long_val__approach"]["new"][0].get("liquidity") and cases["long_val__approach"]["state"].get("options_levels"),
        "the book wall and the options levels are in the approach case")
+
+    nf = cases["no_flow__confirm"]
+    ok(str(nf["new"][0].get("order_flow", "")).startswith("none") and nf["new"][0]["bar"]["delta"] is None and not nf["pending"]
+       and [nf["new"][0]["bar"][x] for x in ("open", "high", "low", "close")] == [lv["new"][0]["bar"][x] for x in ("open", "high", "low", "close")],
+       "no order flow: the textbook long's candle without its delta raises no ticket")
 
     pr = cases["poc_rejector__confirm"]
     t2 = tickets("poc_rejector__confirm")
@@ -125,6 +142,17 @@ def main() -> int:
     bad_watch(lambda r: r.update(stop=lvl + 0.5), "a stop inside the delta level")
     bad_watch(lambda r: r.update(action="wait", phase="away_from_zones"), "ignoring a level whose rules are all met")
 
+    # a candle without order flow: citing the delta it does not have, or trading it, fails
+    nexp, nseq = laya_exam.EXPECT["no_flow__confirm"], nf["new"][0]["seq"]
+    calm = {"setup_decisions": [], "reviews": [{"seq": nseq, "action": "watch", "phase": "approaching_zone", "read": "price is back above the VAL, but this candle has no order flow",
+            "pillars": {"bias": "ok", "location": "ok", "approach": "ok", "battle": "n/a"}, "tools": ["profile"]}]}
+    f, _ = laya_exam.grade(nf, nexp, calm)
+    ok(not f, f"grader: watching a candle without order flow passes ({f})")
+    f, _ = laya_exam.grade(nf, nexp, dict(calm, reviews=[dict(calm["reviews"][0], tools=["delta", "absorption"])]))
+    ok(bool(f), f"grader: fails order flow that is not there ({'; '.join(f)[:90]})")
+    f, _ = laya_exam.grade(nf, nexp, dict(calm, reviews=[dict(good["reviews"][0], seq=nseq)]))
+    ok(bool(f), "grader: fails an alert on it")
+
     # a naive Laya (approves every set-up) through the real script
     r = subprocess.run([sys.executable, str(HERE.parent / "laya_exam.py"), "--cases", str(cases_dir), "--out", str(tmp / "out"),
                         "--claude", f"{sys.executable} {HERE / 'fake_claude.py'}"], capture_output=True, text=True, timeout=300)
@@ -132,8 +160,6 @@ def main() -> int:
     ok(r.returncode == 1 and {"explosive_approach__confirm", "counter_bias__confirm"} <= failed,
        f"a Laya that approves everything fails the traps ({', '.join(sorted(failed))})")
     ok("long_val__middle_of_value" not in failed and "Report: " in r.stdout, "and passes where doing nothing is right; the report is written")
-    print("PASS" if fails == 0 else f"{fails} FAILED")
-    return 1 if fails else 0
 
 
 if __name__ == "__main__":

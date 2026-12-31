@@ -45,6 +45,29 @@ namespace FabioOrderflow.Tests
 
         static BarSeries Load(string p) { return BarFile.Load(p, false, RthS, RthE); }
 
+        /// <summary>The live cache after a crash or a power cut: every whole candle is kept and the next one is written on its own line.</summary>
+        static void DamagedCache(string dir, DateTime t)
+        {
+            var lines = Enumerable.Range(0, 6).Select(i => Bar(t.AddMinutes(5 * i), "NQZ6", 25000 + i)).ToList();
+            string p = File_(dir, "damaged.bars", 5, lines), whole = File.ReadAllText(p);
+            T.Expect(BarFile.Mend(p, false) == null && BarFile.Mend(p, true) == null && File.ReadAllText(p) == whole, "a whole live cache is left as it is");
+            int start = whole.LastIndexOf("\nB,", StringComparison.Ordinal) + 1; string wrong = null;
+            for (int cut = start + 1; cut < whole.Length; cut++)                         // stopped at any character of the last candle
+            {
+                File.WriteAllText(p, whole.Substring(0, cut));
+                string did = BarFile.Mend(p, false);
+                File.AppendAllText(p, lines[5] + "\n");                                   // the next candle
+                if (did == null || File.ReadAllText(p) != whole || Load(p).Bars.Count != 6) { wrong = "cut at " + (cut - start) + ": " + did; break; }
+                foreach (var f in Directory.GetFiles(dir, "damaged.bars.damaged-*")) File.Delete(f);
+            }
+            T.Expect(wrong == null, "cut anywhere in its last candle: the whole candles stay, the next one follows on its own line" + (wrong == null ? "" : " - " + wrong));
+            var bad = new List<string>(lines); bad[2] = lines[2].Substring(0, 60) + lines[3]; bad[3] = "x@#"; File_(dir, "damaged.bars", 5, bad);
+            string note = BarFile.Mend(p, true);
+            T.Expect(note != null && note.StartsWith("2 damaged") && Load(p).Bars.Count == 4 && Directory.GetFiles(dir, "damaged.bars.damaged-*").Length == 1, "damaged lines in the middle are left out, the original is kept aside (" + note + ")");
+            File.WriteAllText(p, "");
+            T.Expect(BarFile.Mend(p, false) != null && !File.Exists(p), "an empty cache is moved aside, a new one is started");
+        }
+
         public static void Run()
         {
             T.Section("Live start across a contract roll (history + live cache)");
@@ -52,6 +75,8 @@ namespace FabioOrderflow.Tests
             Directory.CreateDirectory(dir);
             var now = new DateTime(2026, 12, 16, 15, 0, 0, DateTimeKind.Utc);
             DateTime d1 = new DateTime(2026, 12, 7, 10, 0, 0), d2 = d1.AddDays(1), d3 = d1.AddDays(2), d4 = d1.AddDays(3), d5 = d1.AddDays(4);
+
+            DamagedCache(dir, d1);
 
             // contract months and roll chains
             T.Eq(2026 * 12 + 11, HistoryMerge.ContractMonth("NQZ6", now) ?? -1, "contract month: NQZ6 = Dec 2026");

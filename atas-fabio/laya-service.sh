@@ -25,7 +25,7 @@ fi
 case "${1:-status}" in
   start)
     pm2 delete "$NAME" >/dev/null 2>&1   # recreated each time, so switching between --ib and --practice takes effect
-    pm2 start "$ROOT/start-laya.sh" --name "$NAME" --interpreter bash --time -- --no-open "${@:2}"
+    pm2 start "$ROOT/start-laya.sh" --name "$NAME" --interpreter bash --time --kill-timeout 6000 -- --no-open "${@:2}"
     pm2 save >/dev/null
     echo
     echo "Laya runs in the background. Dashboard: http://localhost:8770"

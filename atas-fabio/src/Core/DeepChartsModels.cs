@@ -77,8 +77,8 @@ namespace FabioOrderflow.Core
                 return new Zone
                 {
                     Kind = ZoneKind.ExplosionBase, Price = baseLevel, Candidate = side, Source = Provenance.Assumed,
-                    Label = string.Format("Explosion base {0} (bar {1}: {2:0.0} x range, delta {3}, out of a {4}-bar balance)",
-                        baseLevel, e, range / s.AvgRange, b.Delta, p.ExplosionBalanceBars)
+                    Label = string.Format("Explosion base {0} (the {1:HH:mm} candle: {2:0.0} x range, delta {3}, out of a {4}-bar balance)",
+                        baseLevel, b.Time, range / s.AvgRange, b.Delta, p.ExplosionBalanceBars)
                 };
             }
             return null;
@@ -111,7 +111,7 @@ namespace FabioOrderflow.Core
             return new Zone
             {
                 Kind = ZoneKind.DeltaPrint, Price = px, Candidate = side, Source = Provenance.Assumed,
-                Label = string.Format("Delta print {0} ({1} delta {2}, {3:0.0} x avg, bar {4})", px, side == Side.Long ? "buying" : "selling", b.Delta, bestMult, best)
+                Label = string.Format("Delta print {0} ({1} delta {2}, {3:0.0} x avg, the {4:HH:mm} candle)", px, side == Side.Long ? "buying" : "selling", b.Delta, bestMult, b.Time)
             };
         }
     }

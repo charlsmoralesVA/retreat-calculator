@@ -87,7 +87,9 @@ def value_area(prof, tick, pct=0.70):
     return {"poc": lo + poc * tick, "vah": lo + hi_i * tick, "val": lo + lo_i * tick}
 
 
-def imbalances(rows, tick, ratio=3.0):
+def imbalances(rows, tick, ratio=3.0, ticks_per_row=1):
+    """Diagonal imbalances and their stacks, recomputed from a ladder's rows (each `ticks_per_row` ticks high)."""
+    tick = tick * ticks_per_row
     bid = {round(r[0], 2): r[1] for r in rows}
     ask = {round(r[0], 2): r[2] for r in rows}
     bi, si = [], []
@@ -156,61 +158,91 @@ def check_source(state, live, product):
         res("ok", "gamma", f"{len(ol['levels'])} levels, {osrc or 'entered by hand'}, session {sess}")
 
 
+def row_index(price, tick, g):
+    """A footprint row's place on the fixed price grid; its price is the row's highest tick."""
+    return int(round(price / tick)) // g
+
+
 def ladder_of(c):
     L = c.get("footprint_ladder") or {}
     return L.get("rows_high_to_low") or [], int(L.get("ticks_per_row") or 1), L
 
 
+def volume_of(c):
+    """[(price, volume)] of a candle: its ladder, or the volume by price of a candle without order flow (history)."""
+    L = c.get("footprint_ladder") or c.get("volume_by_price") or {}
+    return [(r[0], sum(r[1:3])) for r in L.get("rows_high_to_low") or []], int(L.get("ticks_per_row") or 1)
+
+
 def check_candles(cards, tick):
     n_ok = n_bad = n_none = 0
-    bad = []
+    bad, diff = [], []
     imb_ok = imb_bad = imb_skip = 0
+    sizes = {1}
     for c in cards:
         b = c["bar"]
         rows, tpr, L = ladder_of(c)
+        if rows:
+            sizes.add(tpr)
         sane = b["low"] <= min(b["open"], b["close"]) <= max(b["open"], b["close"]) <= b["high"]
         if not rows:
             n_none += 1
+            vp = volume_of(c)[0]
             if not sane:
                 n_bad += 1; bad.append(f"{c['time'][11:16]} OHLC out of order")
+            elif c.get("order_flow") and (b.get("delta") is not None or b.get("big_buys") is not None):
+                n_bad += 1; bad.append(f"{c['time'][11:16]} has no order flow, yet shows a delta or big trades")
+            elif vp and abs(sum(v for _, v in vp) - b["volume"]) > 0.5 + 0.01 * len(vp):
+                n_bad += 1; bad.append(f"{c['time'][11:16]} volume {b['volume']} vs its volume by price {sum(v for _, v in vp):.10g}")
+            continue
+        if c.get("order_flow"):
+            n_bad += 1; bad.append(f"{c['time'][11:16]} has no order flow, yet carries a footprint")
             continue
         vol = sum(r[1] + r[2] for r in rows)
         dlt = sum(r[2] - r[1] for r in rows)
-        top, bottom = rows[0][0], rows[-1][0] - (tpr - 1) * tick
         problems = []
         if not sane:
             problems.append("OHLC out of order")
         if abs(vol - b["volume"]) > 0.5:
-            problems.append(f"volume {b['volume']} vs ladder {vol:g}")
+            problems.append(f"volume {b['volume']} vs ladder {vol:.10g}")
         if abs(dlt - b["delta"]) > 0.5:
-            problems.append(f"delta {b['delta']} vs ladder {dlt:g}")
-        if not near(top, b["high"]):
-            problems.append(f"ladder top {top} vs high {b['high']}")
-        if not (bottom - EPS <= b["low"] <= rows[-1][0] + EPS):
-            problems.append(f"ladder bottom {bottom} vs low {b['low']}")
+            problems.append(f"delta {b['delta']} vs ladder {dlt:.10g}")
+        ks = [row_index(r[0], tick, tpr) for r in rows]
+        if any(not near(r[0], (k * tpr + tpr - 1) * tick) for r, k in zip(rows, ks)):
+            problems.append("a row is off the price grid")
+        if ks[0] != row_index(b["high"], tick, tpr):
+            problems.append(f"ladder top {rows[0][0]} vs high {b['high']}")
+        if ks[-1] != row_index(b["low"], tick, tpr):
+            problems.append(f"ladder bottom {rows[-1][0]} vs low {b['low']}")
+        if ks != sorted(set(ks), reverse=True):
+            problems.append("rows out of order")
+        poc = (c.get("footprint") or {}).get("bar_poc")
+        at = {k: r[1] + r[2] for k, r in zip(ks, rows)}
+        if poc and at.get(row_index(poc, tick, tpr), -1) < max(at.values()) - EPS:
+            problems.append(f"the candle's POC {poc} is not its heaviest row")
         if any(abs(r[3] - (r[2] - r[1])) > 0.5 for r in rows if len(r) > 3):
             problems.append("a row's delta is not ask - bid")
         if problems:
             n_bad += 1; bad.append(f"{c['time'][11:16]} " + "; ".join(problems))
         else:
             n_ok += 1
-        if tpr == 1:
-            bi, si, sbi, ssi = imbalances(rows, tick, float(L.get("imbalance_ratio") or 3))
+        if L.get("imbalance_row_ticks") in (None, tpr):
+            bi, si, sbi, ssi = imbalances(rows, tick, float(L.get("imbalance_ratio") or 3), tpr)
             eng = (sorted(round(x, 2) for x in L.get("buy_imbalances", [])), sorted(round(x, 2) for x in L.get("sell_imbalances", [])))
             if (bi, si) == eng and sbi == [[round(a, 2), round(z, 2)] for a, z in L.get("stacked_buy_imbalances", [])] \
                     and ssi == [[round(a, 2), round(z, 2)] for a, z in L.get("stacked_sell_imbalances", [])]:
                 imb_ok += 1
             else:
-                imb_bad += 1; bad.append(f"{c['time'][11:16]} imbalances differ: engine {eng}, recomputed {(bi, si)}")
+                imb_bad += 1; diff.append(f"{c['time'][11:16]} engine {eng} vs {(bi, si)}")
         else:
             imb_skip += 1
-    detail = f"{n_ok} candles: OHLC, volume, delta = their footprint" + (f"; {n_none} history candles without footprint" if n_none else "")
+    detail = f"{n_ok} candles: OHLC, volume, delta = their footprint" + (f"; {n_none} history candles without order flow show volume only" if n_none else "")
     res("FAIL" if n_bad else "ok" if n_ok else "skip", "candles", detail + (f"; {n_bad} wrong: " + " | ".join(bad[:4]) if n_bad else ""))
     if imb_ok or imb_bad:
-        res("FAIL" if imb_bad else "ok", "imbalances", f"{imb_ok} candles recomputed (3:1 diagonal, stacked runs)"
-            + (f"; {imb_skip} wide candles grouped by several ticks not recomputable" if imb_skip else "") + (f"; {imb_bad} differ" if imb_bad else ""))
+        res("FAIL" if imb_bad else "ok", "imbalances", f"{imb_ok} candles recomputed (3:1 diagonal on {max(sizes)}-tick rows, stacked runs)"
+            + (f"; {imb_skip} folded candles not recomputable" if imb_skip else "") + (f"; {imb_bad} differ: {' | '.join(diff[:2])}" if imb_bad else ""))
     else:
-        res("skip", "imbalances", "no single-tick footprint ladders to recompute")
+        res("skip", "imbalances", "no footprint ladders to recompute")
 
 
 def sessions_of(cards):
@@ -236,12 +268,12 @@ def check_session(cards, tick, ib_minutes):
         t0 = ex_ms(cs[0]["time"])
         hi = lo = None
         for c in cs:
+            if c["bar"].get("delta") is None or c.get("order_flow"):
+                continue                                # no order flow on this candle: the CVD starts after it (session_cvd_note)
             run += c["bar"]["delta"]
             cvd = c["context"].get("session_cumulative_delta")
-            if c.get("footprint_ladder") is None and c["bar"]["delta"] == 0:
-                continue
             if cvd is not None and abs(cvd - run) > 0.5:
-                cvd_bad += 1; msgs.append(f"{c['time'][11:16]} CVD {cvd} vs {run:g}")
+                cvd_bad += 1; msgs.append(f"{c['time'][11:16]} CVD {cvd} vs {run:.10g}")
             else:
                 cvd_ok += 1
             if ex_ms(c["time"]) < t0 + ib_minutes * 60000:
@@ -252,18 +284,19 @@ def check_session(cards, tick, ib_minutes):
                     ib_ok += 1
                 else:
                     ib_bad += 1; msgs.append(f"{c['time'][11:16]} IB {c['context']['ib_high']}/{c['context']['ib_low']} vs {hi}/{lo}")
-    # VWAP, σ and the developing value area at every closed candle, from the session's footprints (single-tick ladders only)
+    # VWAP, σ and the developing value area at every closed candle, from the session's footprints: exact on single-tick rows
+    # (ES); on wider rows (NQ) verify_levels.check_cards does it from the bar files, tick by tick
     vw_ok = vw_bad = va_ok = va_bad = 0
     for sess, s in ss.items():
         if not s["complete_start"]:
             continue
         prof = {}
         for c in s["cards"]:
-            rows, tpr, _ = ladder_of(c)
+            rows, tpr = volume_of(c)
             if not rows or tpr != 1:
                 break                                   # a grouped or missing ladder: the rest of the session is not exact
-            for r in rows:
-                prof[round(r[0], 2)] = prof.get(round(r[0], 2), 0) + r[1] + r[2]
+            for px, q in rows:
+                prof[round(px, 2)] = prof.get(round(px, 2), 0) + q
             tot = sum(prof.values())
             ctx = c["context"]
             if tot > 0 and ctx.get("vwap"):
@@ -344,14 +377,19 @@ def check_profile(cards, live, tick):
     p = {float(r[0]): float(r[1]) for r in prof}
     total = sum(p.values())
     f = live.get("forming") or {}
-    sess = cards[-1]["session"] if cards else None
+    # the session of the forming candle: in the first minutes of the day every closed candle on the bridge is an older session's
+    sess = f.get("session") or (cards[-1]["session"] if cards else None)
     ss = sessions_of(cards).get(sess)
+    if ss is None and cards and sess and str(cards[-1]["session"]) < str(sess):
+        ss = {"complete_start": True, "cards": []}
     if ss and ss["complete_start"]:
         exp = sum(c["bar"]["volume"] for c in ss["cards"]) + (f.get("volume") or 0)
-        closed_ok = abs(exp - total) <= 0.5
-        res("ok" if closed_ok else "FAIL", "profile", f"today's profile {total:g} contracts = today's candles + forming {exp:g}")
+        # history candles hold estimated volumes to the cent at each price: their rounding adds up, real prints do not round
+        est = sum(len(volume_of(c)[0]) * volume_of(c)[1] for c in ss["cards"] if c.get("order_flow"))
+        closed_ok = abs(exp - total) <= 0.5 + 0.01 * est
+        res("ok" if closed_ok else "FAIL", "profile", f"today's profile {total:.10g} contracts = today's candles + forming {exp:.10g}")
     else:
-        res("ok", "profile", f"{len(p)} prices, {total:g} contracts (today's opening candle not on the bridge: volume total not cross-checked)")
+        res("ok", "profile", f"{len(p)} prices, {total:.10g} contracts (today's opening candle not on the bridge: volume total not cross-checked)")
     va = value_area(p, tick)
     dv = mm.get("developing_value") or {}
     if va and dv.get("poc") is not None:
@@ -362,8 +400,8 @@ def check_profile(cards, live, tick):
         exp = [(px, k) for px, k, _ in find_nodes(p, tick)]
         got = [(round(float(x["price"]), 2), x["kind"]) for x in mm.get("volume_nodes_today") or []]
         same = exp == got
-        res("ok" if same else "FAIL", "HVN / LVN", f"today's nodes {', '.join(f'{k} {px:g}' for px, k in got) or 'none'}"
-            + ("" if same else f" vs recomputed {', '.join(f'{k} {px:g}' for px, k in exp) or 'none'}"))
+        res("ok" if same else "FAIL", "HVN / LVN", f"today's nodes {', '.join(f'{k} {px:.10g}' for px, k in got) or 'none'}"
+            + ("" if same else f" vs recomputed {', '.join(f'{k} {px:.10g}' for px, k in exp) or 'none'}"))
     vw = mm.get("vwap") or {}
     if total > 0 and vw.get("vwap") is not None:
         v = sum(px * q for px, q in p.items()) / total
@@ -386,14 +424,14 @@ def check_forming(live, tick):
     pr = [r[0] for r in rows]
     problems = []
     if abs(vol - f["volume"]) > 0.5:
-        problems.append(f"volume {f['volume']} vs rows {vol:g}")
+        problems.append(f"volume {f['volume']} vs rows {vol:.10g}")
     if abs(dlt - f["delta"]) > 0.5:
-        problems.append(f"delta {f['delta']} vs rows {dlt:g}")
+        problems.append(f"delta {f['delta']} vs rows {dlt:.10g}")
     if not (near(max(pr), f["high"]) and near(min(pr), f["low"])):
         problems.append(f"rows span {min(pr)}-{max(pr)} vs low/high {f['low']}-{f['high']}")
     if not (f["low"] <= f["open"] <= f["high"] and f["low"] <= f["close"] <= f["high"]):
         problems.append("open / close outside the range")
-    res("FAIL" if problems else "ok", "forming", f"{f['time'][11:16]} candle: volume {f['volume']:g}, delta {f['delta']:+g} = its footprint"
+    res("FAIL" if problems else "ok", "forming", f"{f['time'][11:16]} candle: volume {f['volume']:.10g}, delta {f['delta']:+.10g} = its footprint"
         + (": " + "; ".join(problems) if problems else ""))
 
 
@@ -406,7 +444,7 @@ def check_absorption(cards, tick):
             b = c["bar"]
             tol = 2 * tick + EPS
             ok = b["low"] - tol <= a["price"] <= b["high"] + tol
-            against = (b["delta"] < 0) if a["trade_side"] == "Long" else (b["delta"] > 0)
+            against = (b.get("delta") or 0) < 0 if a["trade_side"] == "Long" else (b.get("delta") or 0) > 0
             if not (ok and against):
                 bad += 1; msgs.append(f"{c['time'][11:16]} {a['zone']} {a['price']} delta {b['delta']}")
     if n:
@@ -499,7 +537,7 @@ def main() -> int:
             live = None
     except Exception:  # noqa: BLE001
         live = None
-    tick = float((live or {}).get("tick") or 0)
+    tick = float((live or {}).get("tick") or next((c["footprint_ladder"]["tick"] for c in cards if (c.get("footprint_ladder") or {}).get("tick")), 0))
     if not tick:
         diffs = [c["footprint_ladder"]["rows_high_to_low"][0][0] - c["footprint_ladder"]["rows_high_to_low"][1][0]
                  for c in cards if c.get("footprint_ladder") and len(c["footprint_ladder"]["rows_high_to_low"]) > 1
@@ -516,7 +554,7 @@ def main() -> int:
     check_bubbles(live, cards)
     try:                                   # the levels Laya trades from, from the bar files themselves
         from verify_levels import check_levels
-        check_levels(state, res, find_nodes)
+        check_levels(state, res, find_nodes, cards)
     except Exception as e:  # noqa: BLE001
         res("FAIL", "levels", f"the level check stopped: {type(e).__name__}: {e}")
     res("ok" if len(cards) >= 63 else "skip", "EMA 9 / 21", f"from {len(cards)} closed candles on the bridge (drawn after 27 / 63 candles of warm-up)")

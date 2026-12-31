@@ -10,6 +10,7 @@ the heatmap columns (bids and asks) and the big trades, refreshed several times 
 
   python3 laya/tests/test_ib_live.py
 """
+import datetime as dt
 import gzip
 import json
 import os
@@ -19,9 +20,11 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+NY = ZoneInfo("America/New_York")
 sys.path.insert(0, str(HERE))
 from test_live_feed import build  # noqa: E402
 
@@ -49,6 +52,7 @@ def main() -> int:
     env = dict(os.environ, PYTHONPATH=str(HERE / "fake_ib"), PYTHONUNBUFFERED="1")
 
     hist = tmp / "ES.ib.bars.gz"
+    t0 = dt.datetime.now(NY).replace(tzinfo=None)
     h = subprocess.run([sys.executable, str(HERE.parent / "ib_history.py"), "--days", "4", "--pace", "0", "--out", str(hist)],
                        capture_output=True, text=True, env=env, timeout=120)
     lines = gzip.open(hist, "rt").read().splitlines() if hist.exists() else []
@@ -56,9 +60,22 @@ def main() -> int:
     ok(h.returncode == 0 and len(bars) > 500, f"IB 1-minute history -> five-minute bar file ({len(bars)} bars)")
     if h.returncode:
         print(h.stdout, h.stderr)
+    # the feed below builds 1-minute candles, so the history must be 1-minute candles too (live, both are 5-minute): each
+    # five-minute candle is stamped as the last minute it covers. It ends 25 minutes before the start: IB's replay fills the rest
+    stamp = lambda l: dt.datetime.fromisoformat(l.split(",")[1])                                               # noqa: E731
+    keep, bars = [], []
+    for l in lines:
+        if not l.startswith("B,"):
+            keep.append(l.replace("minutes=5", "minutes=1"))
+        elif stamp(l) + dt.timedelta(minutes=5) <= t0 - dt.timedelta(minutes=25):
+            f = l.split(",", 2)
+            keep.append(f"B,{(stamp(l) + dt.timedelta(minutes=4)).isoformat()},{f[2]}")
+            bars.append(keep[-1])
+    with gzip.open(hist, "wt") as fh:
+        fh.write("\n".join(keep) + "\n")
 
-    cmd = ["dotnet", dll, "--port", str(PORT), "--minutes", "1", "--rth", "00:00-23:59", "--tz", "UTC", "--instrument", "ES",
-           "--cache-dir", str(tmp), "--history", str(hist), "--exit-when-feed-ends",
+    cmd = ["dotnet", dll, "--port", str(PORT), "--minutes", "1", "--rth", "00:00-23:59", "--tz", "America/New_York",
+           "--instrument", "ES", "--cache-dir", str(tmp), "--history", str(hist), "--exit-when-feed-ends",
            "--source", "Interactive Brokers (tick-by-tick + 10-level book)",
            "--", sys.executable, str(HERE.parent / "ib_live.py"), "--product", "ES"]
     live = subprocess.Popen(cmd, stdout=open(tmp / "live.log", "w"), stderr=subprocess.STDOUT,
@@ -146,14 +163,15 @@ def main() -> int:
     for l in (seen.get("verify") or "").splitlines():
         p = l.split()
         if l.startswith("  ") and len(p) > 2:
-            vlines[p[1] + (" " + p[2] if p[1] in ("value", "VWAP", "data", "card", "prior", "delta", "swing") else "")] = p[0]
+            vlines[p[1] + (" " + p[2] if p[1] in ("value", "VWAP", "data", "card", "prior", "delta", "swing") or p[1:3] == ["history", "source"] else "")] = p[0]
     print("\n".join("     " + l for l in (seen.get("verify") or "").splitlines()[1:]))
     for k in ("candles", "forming", "profile", "value area", "VWAP ±σ", "HVN", "heatmap", "bubbles"):
         ok(vlines.get(k) == "ok", f"accuracy check on the IB path: {k} recomputed and equal")
     for k in ("history", "prior session", "value ladder", "bias", "overnight", "location"):
         ok(vlines.get(k) == "ok", f"levels on the IB path, from fabio-live's own bar files: {k} recomputed and equal")
-    ok(not any(v == "FAIL" for k, v in vlines.items() if k != "data source"), "accuracy check on the IB path: nothing else fails")
+    ok(not any(v == "FAIL" for k, v in vlines.items() if k not in ("data source", "history source")), "accuracy check on the IB path: nothing else fails")
     ok(vlines.get("data source") == "FAIL", "the IB stand-in is flagged as test data, never as a live market")
+    ok(vlines.get("history source") == "FAIL", "and its made-up history is flagged too: levels from it can never pass as real ones")
     ok(seen["bigs"] >= 1, f"/live: big trades for the heatmap ({seen['bigs']})")
     ok(seen["changes"] >= seen["polls"] * 0.6, f"/live changes on nearly every 200 ms poll ({seen['changes']}/{seen['polls']})")
     # live candles: built from IB's trades in this run (today's candles rebuilt from the delta-less IB history at the start
@@ -161,8 +179,23 @@ def main() -> int:
     live_c = [c for c in candles if c.get("footprint") and c["bar"].get("volume", 0) > 0 and not c.get("from_history")]
     hist_c = [c for c in candles if c.get("from_history")]
     first_live = min((c["time"] for c in live_c), default="")
-    ok(hist_c and first_live and all(c["time"] < first_live for c in hist_c),
-       f"today's candles from before the start are on the tape, marked from_history, all before the live ones ({len(hist_c)})")
+    # how many there must be: the history's candles of the trading date the test started in (it rolls at 18:00 New York,
+    # so right after that there may rightly be none)
+    tdate = lambda t: (t + dt.timedelta(hours=6)).date()                                                       # noqa: E731
+    in_rth = [l for l in bars if stamp(l).time() < dt.time(23, 59)]                                            # session: --rth above
+    due = sum(1 for l in in_rth if tdate(stamp(l)) >= tdate(t0))
+    kept = min(due, 300 - len(live_c) - 1)                      # the bridge keeps the last 300 candles
+    ctime = lambda c: dt.datetime.fromisoformat(c["time"][:19])                                                # noqa: E731
+    today_c = [c for c in hist_c if tdate(ctime(c)) >= tdate(t0)]
+    ok(first_live and kept <= len(today_c) <= due and all(c["time"] < first_live for c in hist_c),
+       f"today's candles from before the start are on the tape, marked from_history, all before the live ones ({len(today_c)} of {due})")
+    # the sessions before today are there too (at most three), as far as the 300 candles reach, without a hole
+    before = sorted({tdate(stamp(l)) for l in in_rth if tdate(stamp(l)) < tdate(t0)})[-3:]
+    old_c = [c for c in hist_c if tdate(ctime(c)) < tdate(t0)]
+    want = [stamp(l) for l in in_rth if tdate(stamp(l)) in before]
+    ok(not old_c or [ctime(c) for c in old_c] == want[len(want) - len(old_c):],
+       f"the sessions before today give the chart its context, no candle missing between them ({len(old_c)} candles)")
+    ok(len(old_c) + len(today_c) == len(hist_c) and (len(old_c) == len(want) or len(candles) >= 299), "every one of them, up to the bridge's 300 candles")
     ok(candles and len({c["time"] for c in candles}) == len(candles), f"candles, none twice ({len(candles)})")
     ok(live_c and any(c["bar"].get("delta") not in (0, None) for c in live_c[-3:]), "the live candles have footprint and delta")
     ok(any(any(w["size"] >= 900 for w in (c.get("liquidity") or {}).get("bid_walls", [])) for c in candles),

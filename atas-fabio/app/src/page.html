@@ -1,0 +1,235 @@
+<title>Laya Tape Desk</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b111c'/%3E%3Crect x='6' y='8' width='5' height='11' rx='1' fill='%23ff5a6e'/%3E%3Crect x='13.5' y='15' width='5' height='9' rx='1' fill='%23ff5a6e'/%3E%3Crect x='21' y='7' width='5' height='15' rx='1' fill='%2321d19f'/%3E%3C/svg%3E">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access", "notifications", "menu-bar"]}</script>
+<script>try { var t = JSON.parse(localStorage.getItem("laya-desk-settings") || "{}").setTheme; if (t) document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
+<style>
+/*__FONTS__*/
+/*__CSS__*/
+</style>
+
+<div class="first">
+  <div class="bar" id="rail">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="bmS" x1="0" x2="1"><stop offset="0" stop-color="#ffa3af"/><stop offset=".5" stop-color="#ff5a6e"/><stop offset="1" stop-color="#a9283b"/></linearGradient><linearGradient id="bmB" x1="0" x2="1"><stop offset="0" stop-color="#86f3d2"/><stop offset=".5" stop-color="#21d19f"/><stop offset="1" stop-color="#0d8563"/></linearGradient></defs><rect x="1" y="14" width="30" height="7" rx="1.5" fill="#f3b94d" opacity=".2"/><path d="M6.5 4v18M15.5 11v17M24.5 3v19" stroke="#8b99ae" stroke-width="1.2"/><rect x="3.5" y="7" width="6" height="11" rx="1.2" fill="url(#bmS)"/><rect x="12.5" y="15" width="6" height="9" rx="1.2" fill="url(#bmS)"/><rect x="21.5" y="6" width="6" height="13" rx="1.2" fill="url(#bmB)"/></svg>
+      <div>LAYA<small id="instrument">Tape Desk</small></div>
+    </div>
+    <div class="price"><span class="v" id="sLast">-</span><span class="c muted" id="sChg" title="Change from the prior cash session's close"></span></div>
+    <div class="stats">
+      <div class="stat"><span class="k">Bias</span><span class="v" id="sBias">-</span></div>
+      <div class="stat"><span class="k">Vs prior value</span><span class="v" id="sLoc">-</span></div>
+      <div class="stat opt2"><span class="k">VWAP</span><span class="v" id="sVwap">-</span></div>
+      <div class="stat opt2"><span class="k">Session delta</span><span class="v" id="sCvd">-</span></div>
+      <div class="stat opt"><span class="k">Set-ups today</span><span class="v" id="sSig">-</span></div>
+    </div>
+    <span class="spacer"></span>
+    <div class="ring" id="ringBox" hidden title="Time left in the forming candle">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle id="ring" cx="16" cy="16" r="13" stroke-dasharray="81.68" stroke-dashoffset="0"/></svg>
+      <span><span class="k">Closes in</span><span class="v" id="ringText">-:--</span></span>
+    </div>
+    <div class="acts">
+      <button id="startBtn" class="primary" disabled>Start Laya</button>
+      <button id="settingsBtn" aria-expanded="false" aria-controls="settingsPanel">Settings</button>
+    </div>
+  </div>
+
+  <div class="strip">
+    <span class="pill" id="feedPill" hidden title="Live market data"><span class="dot"></span><span id="feedText">Feed</span></span>
+    <span class="pill" id="bridgePill"><span class="dot"></span><span id="bridgeText">Bridge: checking</span></span>
+    <span class="pill" id="layaPill"><span class="dot"></span><span id="layaText">Laya: off duty</span></span>
+    <span id="chartMeta">candles with Fabio's tools</span>
+  </div>
+  <div class="notice" id="notMarket" role="status" hidden></div>
+  <div class="banner" id="exampleBanner" hidden>
+    <p id="exampleText">Example data from the practice replay, not your market. Start the live feed (or ATAS with the Fabio Orderflow Strategy) and open the dashboard on your Mac to see your own candles.</p>
+    <button id="installBtn" class="primary" hidden>Install as app</button>
+  </div>
+
+  <section class="panel" id="settingsPanel" hidden aria-labelledby="setTitle">
+    <header><h2 id="setTitle">Settings</h2><span class="muted">Saved on this Mac only</span></header>
+    <div class="settings">
+      <label for="setModel">Laya's model<select id="setModel"><option value="sonnet">Sonnet (fast)</option><option value="opus">Opus (deepest)</option><option value="">Claude Code default</option></select></label>
+      <label for="setSkill">Skill command (optional)<input id="setSkill" placeholder="/favio-orderflow-scalp"></label>
+      <label for="setNotify">Mac notifications<select id="setNotify"><option value="all">Alerts, set-ups, decisions</option><option value="alerts">Laya's alerts only</option><option value="off">Off</option></select></label>
+      <label for="setTheme">Look<select id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+      <label for="setPort">Bridge port<input id="setPort" inputmode="numeric" value="8766"></label>
+      <label for="setToken">Bridge token (if set in the strategy)<input id="setToken" autocomplete="off"></label>
+      <label for="setRepo">atas-fabio folder<input id="setRepo" value="~/retreat-calculator/atas-fabio"></label>
+      <label for="setPython">Python<input id="setPython" value="python3"></label>
+    </div>
+    <p class="note">Laya uses Claude Code (your Claude plan) once per closed candle, in a session kept open: her verdict lands about 1 s after the close, her full read 3.5 to 5 s after (Sonnet).</p>
+  </section>
+
+  <main class="term" id="chartPanel" aria-label="Chart">
+    <nav class="rail" aria-label="Chart tools"><div class="ctools" role="toolbar" aria-orientation="vertical" aria-label="Chart tools">
+      <button type="button" data-ly="heat" title="Heatmap: resting bids and offers behind the candles, from dark blue for thin to red for the heaviest (live feed)"><svg viewBox="0 0 20 20"><path d="M3 5h14M3 8.5h9M3 12h14M3 15.5h6"/></svg>Heatmap</button>
+      <button type="button" data-ly="bubbles" title="Big trades: whole orders at or above the filter, sized by contracts; green bought at the offer, red sold at the bid"><svg viewBox="0 0 20 20"><circle cx="7.5" cy="11.5" r="4.6"/><circle cx="14.6" cy="6" r="2.6"/></svg>Bubbles</button>
+      <button type="button" data-ly="fp" title="Footprint: sold at the bid x bought at the offer at every price of each candle; zoom in to read it"><svg viewBox="0 0 20 20"><path d="M10 3v14M3.5 5.5h6M4.8 8.5h4.7M3 11.5h6.5M6 14.5h3.500M10.500 5.500h3M10.500 8.500h6M10.500 11.500h4.500M10.500 14.500h2"/></svg>Footprint</button>
+      <button type="button" data-ly="abs" title="Absorption (engine): heavy effort at a trade zone with no result, the first half of Fabio's battle of orders"><svg viewBox="0 0 20 20"><path d="M4 16.500h12M10 3v7M7 7.500l3 3 3-3M4 13.200h12"/></svg>Absorption</button>
+      <button type="button" data-ly="profile" title="Volume profile: today's volume at every price, with the developing value area and point of control"><svg viewBox="0 0 20 20"><path d="M16.500 3v14M16.500 5H12M16.500 8H7M16.500 11H4M16.500 14h-6"/></svg>Profile</button>
+      <button type="button" data-ly="value" title="Value areas: prior session VAH / POC / VAL, today's developing value, volume nodes, 3-month value"><svg viewBox="0 0 20 20"><path d="M3 5.500h14M3 14.500h14" /><path d="M3 10h14" stroke-dasharray="2 2.400"/></svg>Value</button>
+      <button type="button" data-ly="vwap" title="Session VWAP with its 1 and 2 standard deviation bands"><svg viewBox="0 0 20 20"><path d="M3 13c3-6 5 1 8-3s3.500-4 6-4.500"/><path d="M3 9c3-5 5 0 8-3.500" opacity=".5"/></svg>VWAP</button>
+      <button type="button" data-ly="ib" title="Initial balance, overnight and London high / low"><svg viewBox="0 0 20 20"><path d="M4 4v12M16 4v12M4 6.500h12M4 13.500h12" /></svg>IB &middot; ON</button>
+      <button type="button" data-ly="delta" title="Delta (sniper) levels: where the most significant aggression of today and of the last swing sits"><svg viewBox="0 0 20 20"><path d="M10 4l6.500 11.500h-13z"/></svg>&Delta; levels</button>
+      <button type="button" data-ly="gamma" title="Options levels: call wall, put wall, zero gamma (context, not part of Fabio's method)"><svg viewBox="0 0 20 20"><path d="M5 4.500c4 0 5 5.500 5 9.500M15 4.500c-4 4-5 6-5 9.500 0 3.500 3 2.500 1.200 0"/></svg>Gamma</button>
+      <button type="button" data-ly="ema" title="EMA 9 and 21 on closes (context only: Fabio uses VWAP, not EMAs)"><svg viewBox="0 0 20 20"><path d="M3 14.500C7 14 8 6 17 5"/><path d="M3 11.500c6 0 7 0 14-2.500" opacity=".5"/></svg>EMA</button>
+      <button type="button" data-ly="vol" title="Volume of every candle, with its delta in colour"><svg viewBox="0 0 20 20"><path d="M4.500 16.500v-5M8.200 16.500V7M11.900 16.500v-7M15.600 16.500V4"/></svg>Volume</button>
+      <button type="button" data-ly="cvd" title="Session cumulative delta (the engine's)"><svg viewBox="0 0 20 20"><path d="M3 15l4-5 3 2.500 3.500-6 3.500 2"/></svg>CVD</button>
+      <button type="button" data-ly="stats" title="Order-flow numbers under every candle: delta, delta %, volume, big trades"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1.500"/><path d="M3 8h14M3 12h14M8 4v12M12.500 4v12"/></svg>Stats</button>
+      <button type="button" data-ly="sig" title="Signals: the engine's set-ups with Laya's decision, Laya's own alerts, and Fabio's models on watch"><svg viewBox="0 0 20 20"><path d="M10 3.500v9M6.500 9L10 12.500 13.500 9M4 16.500h12"/></svg>Signals</button>
+    </div></nav>
+
+    <div class="stage">
+      <div class="charts" id="charts">
+      <div class="cwrap" id="cwrap">
+        <canvas id="chart" tabindex="0" role="img" aria-label="Candle chart with the order-book heatmap, big-trade bubbles, footprints, value areas, VWAP, delta and gamma levels, EMAs, volume, delta and signals. Drag to pan, wheel or plus and minus to zoom, drag the price scale to stretch it, double-click for the latest candles."></canvas>
+        <canvas id="chartFx" aria-hidden="true"></canvas>
+        <div class="hud" id="hud"></div>
+      </div>
+      <section class="heatpane" id="livePanel" aria-labelledby="liveTitle" hidden>
+        <header>
+          <h2 id="liveTitle">Heatmap</h2><span class="muted" id="liveMeta">the order book, second by second</span>
+          <div class="seg heatctl" role="group" aria-label="Window"><button type="button" data-win="5" aria-pressed="false">5 min</button><button type="button" data-win="15" aria-pressed="true">15 min</button><button type="button" data-win="45" aria-pressed="false">45 min</button></div>
+        </header>
+        <div class="livebar" id="liveBar"></div>
+        <div class="heatwrap"><canvas id="heat" role="img" aria-label="Order book heatmap: resting bids and offers over time coloured by size, the traded price, big trades, and the contracts bought and sold each second"></canvas></div>
+      </section>
+      <div class="stale" id="stale" role="alert" hidden>Live data stopped<small id="staleText"></small></div>
+      </div>
+      <aside class="book" id="book" hidden aria-label="Order book and big trades">
+        <h2>Order book<span id="domMeta"></span></h2>
+        <canvas id="dom" role="img" aria-label="Order book ladder: resting offers above, bids below, the size at each price"></canvas>
+        <h2>Big trades<span id="bigsMeta"></span></h2>
+        <ol class="bigs" id="bigs"><li class="empty">None yet.</li></ol>
+      </aside>
+    </div>
+
+    <div class="foot">
+      <div class="seg" role="radiogroup" aria-label="View" id="views">
+        <button type="button" role="radio" data-view="flow" title="Everything: 3D candles, heatmap, bubbles, profile, levels, CVD">Flow</button>
+        <button type="button" role="radio" data-view="footprint" title="Zoomed in: bid x ask at every price, imbalances, absorption">Footprint</button>
+        <button type="button" role="radio" data-view="profile" title="The auction: volume profile, value areas, IB, overnight, delta levels">Profile</button>
+        <button type="button" role="radio" data-view="heat" title="The order book second by second: resting size as colour, big trades as spheres (live feed)">Heatmap</button>
+        <button type="button" role="radio" data-view="clean" title="Candles, value, VWAP and signals only">Clean</button>
+      </div>
+      <div class="seg" role="group" aria-label="Look">
+        <button type="button" id="d3Btn" aria-pressed="true" title="Solid, lit candles. The front face is always at the exact prices">3D</button>
+        <button type="button" id="motionBtn" aria-pressed="true" title="The forming candle breathes with the tape: price pulses, big trades ripple. Never delays a price">Motion</button>
+        <button type="button" id="bookBtn" aria-pressed="true" title="Order book ladder and big trades at the right (live feed)">Book</button>
+        <button type="button" id="splitBtn" aria-pressed="false" title="Show the order-book heatmap under the candles (live feed)">Split</button>
+      </div>
+      <p class="legend" id="chartLegend">Drag: scroll &middot; wheel: zoom &middot; click: read &middot; double-click: now</p>
+      <span class="scale" id="heatScale">thin<i></i>heavy</span>
+      <div class="seg zoom" role="group" aria-label="Zoom">
+        <button type="button" id="chZoomOut" aria-label="Zoom out">&minus;</button><button type="button" id="chZoomIn" aria-label="Zoom in">+</button><button type="button" id="chLatest">Latest</button>
+      </div>
+    </div>
+
+    <aside class="dock" aria-label="Laya">
+      <div class="tabs" role="tablist" id="tabs">
+        <button type="button" role="tab" data-tab="laya" aria-selected="true">Laya<span class="n" id="nPending" hidden></span></button>
+        <button type="button" role="tab" data-tab="map" aria-selected="false">Map</button>
+        <button type="button" role="tab" data-tab="models" aria-selected="false">Models</button>
+        <button type="button" role="tab" data-tab="candle" aria-selected="false">Candle</button>
+        <button type="button" role="tab" data-tab="log" aria-selected="false">Log</button>
+      </div>
+      <div class="pane" data-pane="laya">
+        <section class="sec" id="battleSec" hidden aria-labelledby="battleTitle">
+          <header><h2 id="battleTitle">Battle of orders</h2><span class="muted" id="battleFor">forming candle</span></header>
+          <div class="battle">
+            <div class="duel"><div class="s" id="btSell">-</div><div class="b" id="btBuy">-</div></div>
+            <dl><div><dt>Delta</dt><dd id="btDelta">-</dd></div><div><dt>Volume</dt><dd id="btVol">-</dd></div><div><dt>Contracts / s</dt><dd id="btPace">-</dd></div>
+              <div><dt>Close in range</dt><dd id="btPos">-</dd></div><div><dt>Range</dt><dd id="btRange">-</dd></div><div><dt>Big trades</dt><dd id="btBig">-</dd></div></dl>
+            <p id="btRead"></p>
+          </div>
+        </section>
+        <section class="sec" aria-labelledby="nowTitle">
+          <header><h2 id="nowTitle">Laya's latest read</h2><span class="muted" id="nowFor"></span></header>
+          <div class="now" id="now"><p class="muted">Her read of each candle appears here seconds after it closes.</p></div>
+        </section>
+        <section class="sec" aria-labelledby="setupTitle">
+          <header><h2 id="setupTitle">Set-ups</h2><span class="muted">the engine finds, Laya decides</span></header>
+          <div id="setups"><p class="empty">No set-up yet this session.</p></div>
+        </section>
+        <section class="sec" id="nearSec" aria-labelledby="nearTitle" hidden>
+          <header><h2 id="nearTitle">Closest models</h2><span class="muted" id="nearMeta">rules met on the last candle</span></header>
+          <ol class="models near" id="near"></ol>
+        </section>
+        <section class="sec" aria-labelledby="planTitle">
+          <header><h2 id="planTitle">Plan for today</h2><span class="muted" id="planMeta">pre-market map</span></header>
+          <div id="plan"><p class="empty">Laya builds the plan before the open (09:00 ET) or at the first candle if she starts later.</p></div>
+        </section>
+        <section class="sec" aria-labelledby="askTitle">
+          <header><h2 id="askTitle">Ask Laya</h2><span class="muted" id="askFor">about the selected candle</span></header>
+          <div class="answer" id="answer">Pick a candle on the chart or in the tape, then ask Laya to walk you through it with Fabio's method.</div>
+          <div class="controls"><button id="askBtn" class="primary">Ask Laya about this candle</button><button id="stopAsk" hidden>Stop</button></div>
+        </section>
+      </div>
+      <div class="pane" data-pane="map" hidden>
+        <section class="sec" aria-labelledby="mapTitle">
+          <header><h2 id="mapTitle">Market map</h2><span class="muted">what Laya sees besides the candle</span></header>
+          <table class="map" id="map"><tbody><tr><td class="empty">Waiting for the engine.</td></tr></tbody></table>
+          <details class="optform" id="optForm">
+            <summary>Options levels (gamma): enter today's</summary>
+            <p class="muted">Filled by FlashAlpha when its key is set, or type them from your options tool, in futures prices. Laya tracks price against them as context; they are not part of Fabio's method.</p>
+            <div class="optgrid">
+              <label>Call wall<input id="optCall" inputmode="decimal" autocomplete="off"></label>
+              <label>Put wall<input id="optPut" inputmode="decimal" autocomplete="off"></label>
+              <label>Zero gamma (flip)<input id="optZero" inputmode="decimal" autocomplete="off"></label>
+              <label>Other level name<input id="optOtherName" autocomplete="off" placeholder="e.g. HVL, max pain"></label>
+              <label>Other level price<input id="optOther" inputmode="decimal" autocomplete="off"></label>
+            </div>
+            <div class="controls"><button id="optSave" class="primary">Save levels for Laya</button><span class="muted" id="optMsg"></span></div>
+          </details>
+        </section>
+      </div>
+      <div class="pane" data-pane="models" hidden>
+        <section class="sec" aria-labelledby="modelsTitle">
+          <header><h2 id="modelsTitle">Fabio's models</h2><span class="muted" id="modelsMeta">checked on every closed candle</span></header>
+          <ol class="models" id="models"><li class="idle"><span class="nm">Waiting for the first closed candle of the session.</span></li></ol>
+        </section>
+      </div>
+      <div class="pane" data-pane="candle" hidden>
+        <section class="sec" aria-labelledby="fpTitle">
+          <header><h2 id="fpTitle">Footprint</h2><span class="muted" id="fpFor">selected candle</span><button type="button" class="fpbtn" id="fpLive" aria-pressed="false" hidden>Live</button></header>
+          <div class="fp" id="footprint"><p class="muted">Pick a candle on the chart.</p></div>
+        </section>
+      </div>
+      <div class="pane" data-pane="log" hidden>
+        <section class="sec" aria-labelledby="consoleTitle">
+          <header><h2 id="consoleTitle">Laya's console</h2><span class="muted">runner output</span></header>
+          <pre class="console" id="console">Laya is off duty. Start her from the top bar.</pre>
+        </section>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div class="below">
+    <section class="panel" aria-labelledby="tapeTitle">
+      <header><h2 id="tapeTitle">The tape, candle by candle</h2><span class="muted" id="tapeMeta"></span></header>
+      <ol class="tape" id="tape"></ol>
+    </section>
+    <section class="panel" id="histPanel" aria-labelledby="histTitle">
+      <header><h2 id="histTitle">Signal history</h2><span class="muted" id="histMeta">every signal, check and read, for QA</span></header>
+      <div class="hfilters" role="group" aria-label="Show">
+        <button type="button" class="hf" data-f="all" aria-pressed="true">All signals</button>
+        <button type="button" class="hf" data-f="engine" aria-pressed="false">Engine</button>
+        <button type="button" class="hf" data-f="laya" aria-pressed="false">Laya</button>
+        <button type="button" class="hf" data-f="watch" aria-pressed="false">Models on watch</button>
+        <button type="button" class="hf" data-f="nottaken" aria-pressed="false">Not taken</button>
+        <button type="button" class="hf" data-f="audit" aria-pressed="false">Audits</button>
+      </div>
+      <p class="note" id="histSum"></p>
+      <ol class="hist" id="hist"><li class="empty">The history fills in as the engine and Laya work through the session.</li></ol>
+    </section>
+</div>
+
+<script type="application/json" id="example-data">__EXAMPLE_DATA__</script>
+<script>
+(function () {
+  "use strict";
+/*__JS__*/
+})();
+</script>

@@ -32,9 +32,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check(/live/.test(await page.textContent('#chartMeta')), 'chart says it is live');
     let bub = 0; for (let i = 0; i < 40 && !bub; i++) { await sleep(500); bub = +(await attr('bubbles')); }
     check(bub > 0, `big-trade bubbles drawn (${bub})`);
-    const read = async () => page.evaluate(() => { const c = document.getElementById('chart'); return c.getContext('2d').getImageData(0, 0, c.width, 40).data.join(','); });
-    const a = await read(); await sleep(1500); const b = await read();
-    check(a !== b, 'the forming candle read-out changes in real time (4x a second)');
+    const seen = new Set(), t0 = Date.now(); while (Date.now() - t0 < 3000) { seen.add(await page.textContent('#hud')); await sleep(40); }
+    check(seen.size >= 10, `the forming candle's read-out changes in real time (${seen.size} different ones in 3 s): ${[...seen].pop().slice(0, 70)}`);
     await page.click('.ctools button[data-ly="fp"]'); await page.click('.ctools button[data-ly="fp"]'); await sleep(600);
     check(+(await attr('footprint')) >= 1, `footprint drawn when zoomed in (${await attr('footprint')} candles)`);
     await page.click('.ctools button[data-ly="heat"]'); await sleep(400);

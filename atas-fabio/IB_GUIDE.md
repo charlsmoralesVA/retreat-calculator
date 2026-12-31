@@ -49,8 +49,10 @@ too: set `LAYA_IB_PORT=7496`. For a paper login, use `LAYA_IB_PORT=4002`. For ot
   Fabio's big-trade size (about 60–75 contracts) refers to the full-size contract, and the micro's tape is thin and
   mostly small orders. The same CME Real-Time (NP, L2) subscription covers both.
 - For NQ and MNQ the engine scales its tick distances by 4, because NQ moves about 4 times as many ticks as ES. That
-  sets zone tolerance to 24 ticks (6 points), stop buffer to 8 ticks (2 points), the footprint edge to 8 rows and the
+  sets zone tolerance to 24 ticks (6 points), stop buffer to 8 ticks (2 points), the footprint edge to 8 ticks and the
   ledge width to 16 ticks. These are Assumed values, and any value you set with `LAYA_ENGINE_SETTINGS` wins.
+- One footprint row on NQ is 3 ticks (0.75 points), DeepCharts' standard for NQ. NQ trades only a few contracts at each
+  tick, so on single ticks an ordinary candle shows dozens of 3:1 "imbalances" by chance. ES stays at 1 tick a row.
 - IB's book is 10 levels a side. On NQ that is only 2.5 points each way, so the heatmap shows the walls close to price.
 
 ## Before you trust it: check the order flow (once, in your first week)
@@ -163,14 +165,16 @@ stop, target and outcome in R. The buttons filter by type, and "Timeline and che
 
 ## The dashboard in real time
 
-- **Live panel** (it appears by itself with `--ib` or `--databento`):
-  - a heatmap of resting bids and asks over time, Bookmap style;
-  - the last price line, buy and sell volume dots, big-trade rings;
-  - VAH, POC, VAL and VWAP lines;
-  - 5, 15 or 45-minute windows.
-- **Chart:** the forming candle is drawn dashed ("now") and moves with every poll.
-- **Footprint:** the *Live* button shows the forming candle's footprint as it builds, with 3:1 diagonal imbalances.
-  Click a candle in the tape to look at a closed one.
+- **Views** (bottom left): *Flow* (everything), *Footprint* (zoomed in, bid × ask at every price), *Profile* (the auction),
+  *Heatmap* (the order book second by second, 5, 15 or 45 minutes) and *Clean*. *Split* shows the heatmap under the candles.
+- **Order book** at the right (it appears by itself with `--ib` or `--databento`): 10 offers over 10 bids with the size at
+  each price, walls marked (at least twice the average size), and the list of big trades under it.
+- **Battle of orders** on the Laya tab: sold against bought in the forming candle, its delta, pace and where it would
+  close in its range, with one plain sentence on effort and result: its delta and its move are measured against the last
+  20 candles, so two contracts either way reads "even", and a big push that moves price one tick reads "little result".
+- **Models** tab: every model of Fabio's with the rules it has met on the last closed candle and what is missing.
+- **Footprint:** the *Live* button on the Candle tab shows the forming candle's footprint as it builds, with 3:1 diagonal
+  imbalances. Click a candle on the chart or in the tape to look at a closed one.
 - **Refresh:** the engine rebuilds the live view every 100 ms and the dashboard receives each one as soon as it is
   built (it waits on the request instead of asking on a timer). A trade is on screen within about 0.1 s of reaching
   your Mac (measured: 9.8 views a second, each drawn 8 ms after it was built; `node app/tests/latency_test.cjs`), and a
@@ -183,7 +187,7 @@ stop, target and outcome in R. The buttons filter by type, and "Timeline and che
 | Trade at CME to your Mac through IB | usually well under a second. IB's feed is fast, but it is **not** a raw exchange feed like Databento or Rithmic: it groups quotes, and its trade times are only to the second, so Laya stamps the sub-second part when the trade arrives. The badge shows "under 1 s" |
 | Candle close | 0.25 s after the boundary (measured 0.26–0.27 s in the tests) |
 | Laya's verdict / full read | about 1 s / 3.5–5 s after the close (Sonnet, warm session) |
-| Dashboard | 4 updates a second |
+| Dashboard | 10 updates a second, each drawn a few milliseconds after it is built |
 
 Laya reads each **closed** candle. One Claude call per tick is not possible. The engine and the dashboard see every
 trade.
@@ -204,8 +208,10 @@ trade.
   quiet session on the new one never sends the history back to the old one. The live cache records each switch with
   its exact time (`R` line: from, to, spread), so a restart puts every candle on the same contract's prices.
 - After a restart, the feed replays up to the last 30 minutes of trades from IB, so the forming candle is not lost.
-- After a restart in the middle of the session, today's candles so far are rebuilt from the history and come back on
-  the tape and the chart, marked `history`. Laya reads them as context: they closed before the restart.
+- After a restart in the middle of the session, the candles so far, Laya's reads, her plan and the day's big trades come
+  back on the tape and the chart. Those candles are marked `history`; Laya reads them as context: they closed before the
+  restart. A candle that had to be rebuilt from IB's 1-minute history has no buyer / seller split: the chart shows its
+  volume by price instead of a footprint, and Laya is told there is no order flow in it.
 - The feed badge turns amber with `SYNTHETIC HISTORY` if the history file is made-up practice data (the levels would not
   be the market's). Delete `data/NQ.ib.bars.gz` and run `./setup-ib.sh` to download the real one.
 
@@ -258,7 +264,8 @@ python3 laya/tests/test_ib_live.py        # end to end: history, live candles, /
 | Paper account (4002): no data | share the live account's market data with the paper account (Client Portal: Settings > Account Settings > Paper Trading Account) |
 | Badge says `TEST FEED, not a market` | a stand-in feed is running (tests or practice). Restart with `./start-laya.sh --ib` |
 | Badge says `SYNTHETIC HISTORY` | delete `data/NQ.ib.bars.gz` and run `./setup-ib.sh` |
-| On roll day the tape shows yesterday at the old contract's prices | `./laya-service.sh restart` rebuilds today on the new contract |
+| "Live data stopped" over the chart | no new price for 3 s: the feed or the engine is restarting (it clears by itself) or IB Gateway is logged out |
+| "these are not the same market's prices" over the chart | the history file belongs to another product, or is made-up data: delete the files the message names and run `./setup-ib.sh` |
 
 ## Switching engine models on (after a backtest)
 

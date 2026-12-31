@@ -6,18 +6,29 @@
 > **No ATAS: live CME data from Interactive Brokers (about $12–22 a month): [`IB_GUIDE.md`](IB_GUIDE.md), or from Databento (about $199): [`DATABENTO_GUIDE.md`](DATABENTO_GUIDE.md). Gamma from FlashAlpha.**
 > **Dashboard:** `./start-laya.sh` -> http://localhost:8770 (Laya on every candle, plan, market map, set-ups, Ask Laya, backtests).
 >
-> **The chart** (top of the dashboard) works like TradingView / Tradovate: the forming candle moves 10 times a second, drag to
-> scroll, wheel or + / − to zoom, drag the price scale to stretch it, double-click to come back to now. Each tool switches on
+> **The screen** is laid out like an order-flow platform: the chart fills it, the tools are a rail at the left, the order-book
+> ladder with the big trades stands at the right, and Laya, the market map, Fabio's models and the footprint table are tabs
+> beside it. The views at the bottom switch the whole chart: **Flow** (everything), **Footprint**, **Profile**, **Heatmap**
+> and **Clean**; **Split** puts the heatmap under the candles. **3D** draws solid, lit candles and bubbles (the front face is
+> always at the exact prices) and **Motion** lets the forming candle breathe with the tape; both switch off, and neither ever
+> delays a price. While prices are not flowing, "Live data stopped" stands over the chart.
+>
+> **The chart**: the forming candle moves 10 times a second, drag to
+> scroll, wheel or + / − to zoom, drag the price scale to stretch it, double-click to come back to now. Scrolled back, the view
+> stays on the candles you are reading while new ones close. Each tool switches on
 > and off from its button (all on by default, remembered):
-> - **Heatmap**: resting bids (blue) and offers (gold) behind the candles, one column per second; brighter means more size.
+> - **Heatmap**: resting bids and offers behind the candles, one column per second, from dark blue for thin through white, yellow
+>   and orange to red for the heaviest.
 > - **Bubbles**: big trades (green bought at the offer, red sold at the bid), sized by the order. Each bubble is one whole
 >   aggressor order: CME prints an order that sweeps several prices once per price, so prints with the same time stamp and
 >   side moving that side's way are added together, as ATAS's cumulative trades do. The filter (60 contracts for NQ,
->   raised after a candle with more than 3, Fabio's rule) is written at the bottom left. After a restart the day's
->   earlier bubbles come from the candle cards and sit at the middle of their candle.
-> - **Footprint**: bid × ask at every price inside each candle when zoomed in, with Fabio's 3:1 diagonal imbalances in bold
->   (a price's ask against the bid one tick lower, its bid against the ask one tick higher; an untraded price inside the
->   candle counts as 0; the engine's exact rule) and the POC boxed; stacked imbalances (3+ in a row) as a bar beside the candle.
+>   raised after a candle with more than 3, Fabio's rule) is written at the bottom left. They are kept through a restart;
+>   where only the candle's card is known, its bubbles sit at the middle of the candle.
+> - **Footprint**: bid × ask at every price row inside each candle when zoomed in (3 ticks a row on NQ, 1 on ES), with 3:1
+>   diagonal imbalances in bold (a row's ask against the bid one row lower, its bid against the ask one row higher; an
+>   untraded row inside the candle counts as 0; the engine's exact rule) and the POC boxed; stacked imbalances (3+ in a row)
+>   as a bar beside the candle. A candle rebuilt from IB's 1-minute history has no buyer / seller split: it shows its volume
+>   by price, never an invented footprint.
 > - **Absorption**: an "A" ring where the engine found absorption at a trade zone (heavy effort, no result), the same test its
 >   set-up checklists use. Laya gets it on every candle card (`absorption`).
 > - **Volume profile**: today's profile against the right edge, live from the engine (tick by tick), with its value area and POC.
@@ -30,7 +41,8 @@
 > - **Gamma**: call wall, put wall, zero gamma from FlashAlpha, on the index of the traded future (NDX for NQ, SPX for ES); another day's levels are not drawn. The feed converts them with the futures / index ratio at the time of the options data and posts nothing when that ratio looks stale (outside −0.6 % to +3 %) or no futures price matches that time. Context only, not part of Fabio's method.
 > - **EMA 9 / 21**: on the cash-session candles, drawn once warmed up (27 / 63 candles). Context only: Fabio uses VWAP, not EMAs, and no engine or Laya rule reads them.
 > - **Volume · Δ**: each candle's volume (grey) and delta (colour); **CVD**: the session's cumulative delta, labelled
->   "CVD (partial)" when some of today's candles were rebuilt from 1-minute history (no delta) after a restart.
+>   "CVD (partial)" when some of today's candles were rebuilt from 1-minute history (no delta) after a restart. **Stats**:
+>   delta, delta %, volume and big trades as numbers under every candle.
 > - **Signals**: the engine's set-ups as filled triangles (▲ long under the candle, ▼ short over it) with Laya's decision on
 >   the ticket (✓ approved, ✗ rejected, ⌛ expired, ? waiting); Laya's own alerts as outlined triangles; models on watch as
 >   dashed circles. The latest set-up and the latest alert draw their entry, stop and target; hover or click any candle
@@ -45,15 +57,22 @@
 > data is live CME data (not practice, example or test data) on a real (not synthetic) history. It also recomputes every level Laya trades
 > from (`laya/verify_levels.py`): the prior session's POC / VAH / VAL, the value ladder, the 3-month composition, the bias, the overnight
 > and London ranges, the location, today's delta levels, the swing sniper level, the prior session's volume nodes and the zones, straight
-> from the bar files (history and live cache, rolls included). Tests: `node app/tests/chart_live_test.cjs`,
-> `node app/tests/desk_values_test.cjs` (every number on the dashboard = the API = the recomputation), `python3 laya/tests/test_verify_chart.py`,
-> `python3 laya/tests/test_verify_levels.py`.
+> from the bar files (history and live cache, rolls included).
+>
+> **Tests** (none uses Claude or a real account): `python3 laya/tests/test_nq_live.py` counts every candle, footprint cell, big
+> trade, profile, VWAP and delta of a live NQ-sized session again from the raw trades; `node app/tests/desk_nq_test.cjs` checks
+> every number of the screen on that feed, moving around while candles close, and what happens when data stops;
+> `python3 laya/tests/test_restart.py` (restart, contract roll, history of the wrong market), `python3 laya/tests/test_start_stop.py`
+> (crashes, stopping, damaged files), `python3 laya/tests/test_one_laya.py` (never two Layas on the same candles),
+> `python3 laya/tests/test_cards.py` (what Laya is sent), `node app/tests/chart_live_test.cjs`,
+> `node app/tests/latency_test.cjs`, `node app/tests/desk_values_test.cjs` (every number on the dashboard = the API = the
+> recomputation), `python3 laya/tests/test_verify_chart.py`, `python3 laya/tests/test_verify_levels.py`.
 >
 > **Laya's exam**: `python3 laya/laya_exam.py --skill-command /favio-orderflow-scalp` (or **Laya's exam** on the QA page)
-> runs 15 of Fabio's situations through the real engine (textbook long at VAL, textbook short at VAH, absorption not yet
+> runs 16 of Fabio's situations, in NQ-sized candles (`--product ES` for ES), through the real engine (textbook long at VAL, textbook short at VAH, absorption not yet
 > won, the prior POC as a rejector after acceptance above value, a delta (sniper) level the engine only watches (`model_watch`),
 > and the traps: explosive approach, long against the auction, weak effort, buyers never winning, sellers getting a
-> result, the middle of value, a book wall and options levels alone). It sends each one to Laya with her live prompt and grades
+> result, the middle of value, a book wall and options levels alone, candles without order flow). It sends each one to Laya with her live prompt and grades
 > her decision, action, pillars, tools, stop and target against Fabio's rules, and that she names the model she acts on.
 > Test: `python3 laya/tests/test_laya_exam.py`.
 > **Mac in one paste:** `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/charlsmoralesVA/retreat-calculator/main/atas-fabio/bootstrap-mac.sh)"`
@@ -144,9 +163,9 @@ Setup on the Mac, costs and the staged go-live: **`laya/README.md`**. **Use a si
 |---|---|
 | `src/Core/` | ATAS-independent engine (profiles, bias, zones, battle of orders, confluence, exits, tick aggregation, backtester) |
 | `src/Atas/` | ATAS adapter (`FabioFeed`, indicator, strategy) and the two project files (`Indicator/`, `Strategy/`) |
-| `tests/FabioOrderflow.Tests/` | 377 checks: `dotnet run --project tests/FabioOrderflow.Tests` |
+| `tests/FabioOrderflow.Tests/` | 649 checks: `dotnet run --project tests/FabioOrderflow.Tests` |
 | `laya/` | `laya_runner.py` (Laya reads every candle), MCP server, her instructions, `check_connection.py`, sample real reads |
-| `app/` | Laya Tape Desk app source (`laya-desk.src.html` + `build_desk.py`), browser test `tests/desk_test.cjs` |
+| `app/` | Laya Tape Desk: sources in `src/` and `fonts/`, joined into `laya-desk.html` by `build_desk.py`; browser tests in `tests/` |
 | `tools/BridgeDemo/` | Practice feed for Laya without ATAS (same engine, same bridge) |
 | `tools/Backtest/`, `backtest.sh` | `fabio-backtest`: import Databento / CSV trades or an ATAS export, run, walk-forward sweep, HTML report (`BACKTEST_GUIDE.md`) |
 | `laya/ib_live.py`, `laya/ib_history.py`, `setup-ib.sh` | Interactive Brokers live feed (tick-by-tick trades, quotes, 10-level book) and 1-minute history for fabio-live (`IB_GUIDE.md`) |
@@ -164,7 +183,7 @@ Manual build: `dotnet build src/Atas/Indicator/FabioOrderflow.Indicator.csproj -
 (add `-p:AtasTarget=net8.0-windows` for ATAS 7.x).
 
 ## Honest status
-- Engine, confluence, backtester, bridge and replay tools: 377 checks pass, including the real indicator and strategy
+- Engine, confluence, backtester, bridge and replay tools: 649 checks pass, including the real indicator and strategy
   classes driven the way ATAS calls them (history load, live ticks, alerts, orders with simulated fills and rejections,
   Laya approve / reject / timeout, the bridge over real HTTP).
 - Laya's MCP server tested end to end with a real MCP client against the practice bridge.

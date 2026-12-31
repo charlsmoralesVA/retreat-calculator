@@ -19,9 +19,12 @@ namespace FabioOrderflow.Core
         public TicketStatus Status;
         public string Reason = "";
         public string Outcome = "";       // filled in by the strategy: entered / skipped / target / stop / flat
+        /// <summary>A ticket of before a restart, as the journal kept it: shown, never decided or traded again.</summary>
+        public Dictionary<string, object> Restored;
 
         public Dictionary<string, object> ToJson()
         {
+            if (Restored != null) return Restored;
             var s = Setup;
             return new Dictionary<string, object>
             {
@@ -57,6 +60,14 @@ namespace FabioOrderflow.Core
         public int ApprovalTimeoutSeconds = 90;   // Laya's warm session decides in about 2-5 s; a slow fallback read takes 10-60 s
         public string JournalPath;            // optional JSON-lines file
         public int MaxKept = 500;
+        /// <summary>One id per start of the engine. Candles are numbered from the oldest bar the engine was started with, so after a
+        /// restart the same candle can have another number: whoever remembers numbers (Laya's runner, the dashboard) sees a
+        /// new id and finds its place again by candle time.</summary>
+        public string Run { get; private set; } = NewRunId(0);
+        private int _runs;
+        private static string NewRunId(int n) { return DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture) + (n > 0 ? "-" + n : ""); }
+        /// <summary>The candles on the bridge are about to be replaced (contract roll: every price moved): readers load them again.</summary>
+        public void NewRun() { lock (_lock) { Run = NewRunId(++_runs); Monitor.PulseAll(_lock); } }
         /// <summary>Optional QA history of every candle, candidate, signal, decision and Laya read (see SignalHistory).</summary>
         public SignalHistory History;
 
@@ -313,6 +324,98 @@ namespace FabioOrderflow.Core
 
         public Dictionary<string, object> Plan { get { lock (_lock) return _plan; } }
 
+        // ------------------------------------------------------------------ after a restart
+        /// <summary>
+        /// The engine was restarted (update, crash): Laya's reads, her plan and the set-ups of the day come back from the journal
+        /// onto the candles rebuilt from history, matched by candle time. Nothing is decided, traded or journaled again: a
+        /// set-up still waiting when the engine stopped is shown as expired. sinceUtc: the start of the trading day.
+        /// Returns what came back, "" when there was nothing.
+        /// </summary>
+        public string RestoreFromJournal(DateTime sinceUtc)
+        {
+            var events = new List<Dictionary<string, object>>();
+            foreach (var line in TailLines(JournalPath, 16 * 1024 * 1024))
+                try { var e = Json.Parse(line) as Dictionary<string, object>; if (e != null && e.ContainsKey("event") && e.ContainsKey("data")) events.Add(e); }
+                catch (FormatException) { /* a line cut by a crash */ }
+            if (events.Count == 0) return "";
+            lock (_lock)
+            {
+                var byTime = new Dictionary<string, CandleCard>();
+                foreach (var c in _cards) byTime[c.Time.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)] = c;
+                var tickets = new Dictionary<string, SetupTicket>(); var order = new List<SetupTicket>();
+                int reads = 0;
+                foreach (var e in events)
+                {
+                    var d = e["data"] as Dictionary<string, object>; if (d == null) continue;
+                    string kind = e["event"] as string;
+                    if (kind == "candle_review")
+                    {
+                        CandleCard c;
+                        if (!d.ContainsKey("bar_time") || !(d["bar_time"] is string) || !byTime.TryGetValue((string)d["bar_time"], out c)) continue;
+                        Dictionary<string, object> have; bool hadFull = _reviews.TryGetValue(c.Seq, out have) && !IsTrue(have, "provisional");
+                        if (IsTrue(d, "provisional")) continue;                 // a verdict whose full read never came is not a read
+                        if (!hadFull) reads++;
+                        d["seq"] = c.Seq; _reviews[c.Seq] = d;
+                        if (History != null) History.AlreadyReviewed(c.Seq);
+                    }
+                    else if (kind == "plan") { if (d.ContainsKey("session") && d["session"] is string && After(d, "saved_utc", sinceUtc)) _plan = d; }
+                    else if (kind == "setup" || kind == "decision" || kind == "expired" || kind == "outcome")
+                    {
+                        if (!d.ContainsKey("id") || !(d["id"] is string) || !After(d, "created_utc", sinceUtc)) continue;
+                        SetupTicket t;
+                        if (!tickets.TryGetValue((string)d["id"], out t)) { t = new SetupTicket { Id = (string)d["id"] }; tickets[t.Id] = t; order.Add(t); }
+                        TicketStatus st;
+                        t.Status = Enum.TryParse(d.ContainsKey("status") ? d["status"] as string : "", true, out st) ? st : TicketStatus.Expired;
+                        if (t.Status == TicketStatus.Pending) { d["status"] = "expired"; d["reason"] = "the engine restarted before a decision"; }
+                        t.Restored = d;
+                    }
+                }
+                _seq += order.Count;                                            // ids stay unique even within the same second
+                foreach (var t in order)
+                {
+                    if (t.Status == TicketStatus.Pending) { t.Status = TicketStatus.Expired; t.Reason = "the engine restarted before a decision"; }
+                    if (_tickets.Any(x => x.Id == t.Id)) continue;
+                    _tickets.Add(t);
+                    var s = t.Restored.ContainsKey("setup") ? t.Restored["setup"] as Dictionary<string, object> : null;
+                    if (s == null) continue;                                    // its candle names it again (the chart shows the decision there)
+                    foreach (var x in _cards.SelectMany(c => c.Signals ?? new List<SetupEvaluation>()))
+                        if (string.IsNullOrEmpty(x.TicketId) && x.Side.ToString() == s["side"] as string && x.Tag == s["tag"] as string
+                            && Equals(s["entry"], x.Entry) && Equals(s["stop"], x.Stop) && Equals(s["target"], x.Target)) { x.TicketId = t.Id; break; }
+                }
+                var said = new List<string>();
+                if (reads > 0) said.Add(reads + " of Laya's reads"); if (order.Count > 0) said.Add(order.Count + " set-up(s)"); if (_plan != null) said.Add("the plan for " + _plan["session"]);
+                return string.Join(", ", said);
+            }
+        }
+
+        /// <summary>The whole lines in the last maxBytes of a text file.</summary>
+        public static List<string> TailLines(string path, long maxBytes)
+        {
+            var lines = new List<string>();
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return lines;
+            try
+            {
+                using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    bool cut = f.Length > maxBytes; if (cut) f.Seek(-maxBytes, SeekOrigin.End);
+                    using (var r = new StreamReader(f, System.Text.Encoding.UTF8))
+                    {
+                        string line; if (cut) r.ReadLine();                      // the first one is not whole
+                        while ((line = r.ReadLine()) != null) if (line.Length > 0) lines.Add(line);
+                    }
+                }
+            }
+            catch (IOException) { }
+            return lines;
+        }
+
+        private static bool After(Dictionary<string, object> d, string key, DateTime sinceUtc)
+        {
+            object v; DateTime t;
+            return d.TryGetValue(key, out v) && v is string && DateTime.TryParse((string)v, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out t) && t >= sinceUtc;
+        }
+
         // ------------------------------------------------------------------ candles (Laya's candle-by-candle review)
         public void PublishCandle(CandleCard c) { PublishCandle(c, true); }
 
@@ -444,6 +547,24 @@ namespace FabioOrderflow.Core
             };
         }
 
+        /// <summary>One model on the monitor: what it traded or watched, the rules met of those it needs, and what is missing.</summary>
+        private static object ModelToJson(ModelStatus m)
+        {
+            var d = new Dictionary<string, object> { { "model", m.Model }, { "on", m.On }, { "met_today", m.MetToday } };
+            if (m.MetToday > 0) { d["last_met"] = m.LastMet; d["last_side"] = m.LastSide.ToString(); }
+            var e = m.Best;
+            if (e != null)
+            {
+                d["side"] = e.Side.ToString();
+                if (e.Zone != null) { d["level"] = e.Zone.Price; d["level_name"] = e.Zone.Label; }
+                d["rules_met"] = e.RequiredMetCount; d["rules"] = e.RequiredCount;
+                var missing = e.Checks.Where(c => c.Required && c.State != CheckState.Met).Select(c => (object)c.Name).ToList();
+                if (missing.Count > 0) d["missing"] = missing;
+            }
+            d["about"] = m.Description;
+            return d;
+        }
+
         /// <summary>Snapshot of what the engine sees, for Laya's context (bias, levels, VWAP, IB, history statistics).</summary>
         public static string StateToJson(EngineState st, string instrument, DateTime? lastBarExchangeTime, BacktestStats history, int openTrades)
         {
@@ -474,6 +595,7 @@ namespace FabioOrderflow.Core
             d["signals_this_session"] = st.SignalsThisSession;
             if (st.Map != null) d["market_map"] = st.Map.ToJson();
             if (st.Best != null) d["nearest_zone_checklist"] = SetupToJson(st.Best);
+            if (st.Models.Count > 0) d["models"] = new Dictionary<string, object> { { "session", st.ModelsSession.ToString("yyyy-MM-dd") }, { "as_of", st.ModelsAsOf }, { "list", st.Models.Select(ModelToJson).ToList() } };
             if (history != null)
                 d["history_on_chart"] = new Dictionary<string, object>
                 {

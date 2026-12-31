@@ -250,6 +250,7 @@ strategy, bridge, Laya's per-candle reads and plan, the desk).
 | Desk: bridge offline | The strategy is not started on a chart, or "Bridge for Laya" is off, or the port is not 8766. |
 | Desk shows only example data | You opened it in a browser: open the installed app. Allow "full access" in its Permissions. |
 | Start Laya stops at once | Settings -> folder must contain `laya/laya_runner.py` (default `~/retreat-calculator/atas-fabio`). |
+| "another Laya already reads the candles" / Start Laya is greyed out | Another Laya (the pm2 service, or one in a Terminal) reads the same candles; only one does at a time. Stop that one first: `./laya-service.sh stop`, or Ctrl+C in its Terminal. |
 | Laya's reads say "could not review" | Run `claude -p "hello"` in Terminal: log in again if needed; unset ANTHROPIC_API_KEY. |
 | Reads arrive late | Normal: verdict about 1 s, full read 3.5-5 s after the close (the tape shows each read's time). If the log says "fresh call" on every candle, update Claude Code: `claude update`. Choose "Sonnet" in Settings. |
 | Set-up approved but not traded | Price moved more than 8 ticks before approval (safety guard), or Trading is OFF. |

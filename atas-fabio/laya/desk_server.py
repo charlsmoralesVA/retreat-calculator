@@ -37,11 +37,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+import one_laya  # noqa: E402
 from laya_session import base_args, claude_env  # noqa: E402  (the same fast Claude Code options as Laya's reads)
 DESK = ROOT / "app" / "laya-desk.html"
 REPORTS = ROOT / "reports"
 LOGS = ROOT / "logs"
 SAFE_PATH = re.compile(r"^/[A-Za-z0-9/_\-]*(\?[A-Za-z0-9_\-=&.%]*)?$")
+PAGE_POLICY = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+               "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 REPORT_FILES = {"report.html": "text/html", "report.md": "text/plain", "laya_review.md": "text/plain",
                 "summary.json": "application/json", "trades.csv": "text/csv"}
 
@@ -60,6 +63,7 @@ class Job:
         self.want_running = False       # set by start, cleared by stop: the watchdog restarts the job while it is set
         self.argv, self.cwd = None, None
         self.restarts = collections.deque(maxlen=20)
+        self.other = lambda: ""         # Laya: the process number of another one that reads the same engine, "" if none
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -98,6 +102,11 @@ class Job:
         """Restart the job if it stopped without being asked to (a crash, a killed process), at most max_per_hour."""
         if not self.want_running or self.running() or self.argv is None:
             return
+        if self.exit_code == one_laya.ALREADY_READING:           # not a crash: another Laya is reading. Step in when she stops
+            if not self.other():
+                self.add(f"[the other {self.name} stopped; starting]")
+                self.start(self.argv, self.cwd)
+            return
         if self.started and time.time() - self.started < delay:
             return
         now = time.time()
@@ -133,14 +142,16 @@ class Job:
     def view(self, after: int) -> dict:
         with self.lock:
             lines = [l for s, l in self.lines if s > after]
-            return {"running": self.running(), "next": self.seq, "lines": lines[-400:], "exit_code": self.exit_code,
-                    "started": self.started}
+            running = self.running()
+            return {"running": running, "next": self.seq, "lines": lines[-400:], "exit_code": self.exit_code,
+                    "started": self.started, "elsewhere": "" if running else self.other()}
 
 
 class Desk:
     def __init__(self, a):
         self.a = a
         self.runner = Job("Laya", LOGS / "laya-runner.log")
+        self.runner.other = lambda: one_laya.reader(a.bridge)
         self.backtest = Job("backtest", LOGS / "backtest.log")
         self.ask_lock = threading.Lock()
         self.qa_lock = threading.Lock()
@@ -254,7 +265,7 @@ QA_TOOLS = {
     "doctor": ("Readiness check", lambda prod: ["/bin/bash", str(ROOT / "laya-doctor.sh"), "--quick"]),
     "chart": ("Chart accuracy (every tool recomputed from the live data)", lambda prod: [sys.executable, str(ROOT / "laya" / "verify_chart.py"), "--product", prod]),
     "exam": ("Laya's exam (Fabio's scenarios, graded; about 2 minutes, uses Claude)",
-             lambda prod: [sys.executable, str(ROOT / "laya" / "laya_exam.py"), "--parallel", "6",
+             lambda prod: [sys.executable, str(ROOT / "laya" / "laya_exam.py"), "--parallel", "6", "--product", "NQ" if prod == "NQ" else "ES",
                            "--model", os.environ.get("LAYA_MODEL", "sonnet")]
              + (["--skill-command", os.environ["LAYA_SKILL_COMMAND"]] if os.environ.get("LAYA_SKILL_COMMAND") else [])),
     "history": ("Signal history: every session", lambda prod: [sys.executable, str(ROOT / "laya" / "history_report.py"), "--product", prod]),
@@ -358,6 +369,9 @@ def make_handler(desk: Desk, port: int):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if ctype == "text/html":                                  # the pages talk to this server only, and no other page may frame them
+                self.send_header("Content-Security-Policy", PAGE_POLICY)
             self.end_headers()
             self.wfile.write(body)
 
@@ -381,7 +395,10 @@ def make_handler(desk: Desk, port: int):
             path = self.path
             if path in ("/", "/index.html"):
                 try:
-                    return self._send(200, DESK.read_bytes(), "text/html")
+                    page = DESK.read_bytes()
+                    if not page[:32].lstrip().lower().startswith(b"<!doctype"):   # the app host adds this itself; here we do
+                        page = b'<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n' + page
+                    return self._send(200, page, "text/html")
                 except OSError:
                     return self._send(500, b"app/laya-desk.html is missing", "text/plain")
             if path == "/local/info":
@@ -413,6 +430,8 @@ def make_handler(desk: Desk, port: int):
                 data = json.loads(raw or b"{}")
             except ValueError:
                 return self._json(400, {"error": "bad json"})
+            if not isinstance(data, dict):
+                return self._json(400, {"error": "the body must be a JSON object"})
             if path.startswith("/api/") and SAFE_PATH.match(path[4:]):
                 code, body = desk.bridge("POST", path[4:], raw or b"{}")
                 return self._send(code, body)
@@ -442,7 +461,7 @@ def make_handler(desk: Desk, port: int):
                 finally:
                     desk.ask_lock.release()
             if path == "/local/qa":
-                tool = str(data.get("tool", "")) if isinstance(data, dict) else ""
+                tool = str(data.get("tool", ""))
                 if tool not in QA_TOOLS:
                     return self._json(400, {"error": "unknown QA tool"})
                 if not desk.qa_lock.acquire(blocking=False):
@@ -474,6 +493,15 @@ def _after(path: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+class DeskHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True                                    # an open long-poll never holds up stopping the dashboard
+
+    def handle_error(self, request, client_address):
+        """A closed or reloaded browser tab hangs up on its long-poll: normal, not an error for the log."""
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+            super().handle_error(request, client_address)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Laya's local dashboard (the Laya Tape Desk in your browser).")
     ap.add_argument("--port", type=int, default=int(os.environ.get("LAYA_DESK_PORT", "8770")))
@@ -494,7 +522,7 @@ def main() -> int:
 
     desk = Desk(a)
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(desk, a.port))
+        srv = DeskHTTPServer(("127.0.0.1", a.port), make_handler(desk, a.port))
     except OSError as e:
         print(f"port {a.port} is busy ({e}). Is the dashboard already running? Or use --port.", file=sys.stderr)
         return 1

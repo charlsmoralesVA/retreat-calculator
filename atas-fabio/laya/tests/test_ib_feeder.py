@@ -40,6 +40,30 @@ def start_feed(name, extra_env=None, args=(), seconds="6"):
     return subprocess.Popen(FEED + list(args), stdout=out, stderr=subprocess.STDOUT, text=True, env=env)
 
 
+def leaves_with_its_engine(cmd, env) -> bool:
+    """Starts a feed from a stand-in engine, kills that engine (kill -9): is the feed gone within 3 s? Its output goes nowhere,
+    so nothing but the missing engine can stop it."""
+    engine = subprocess.Popen([sys.executable, "-c", "import subprocess, sys, time\nN = subprocess.DEVNULL\n"
+                               "print(subprocess.Popen(sys.argv[1:], stdout=N, stderr=N).pid, flush=True)\ntime.sleep(120)"] + cmd,
+                              stdout=subprocess.PIPE, text=True, env=env)
+    pid = int(engine.stdout.readline())
+
+    def running():
+        s = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return bool(s) and not s.startswith("Z")
+    time.sleep(2.5)
+    was = running()
+    engine.kill()
+    engine.wait()
+    end = time.time() + 3
+    while running() and time.time() < end:
+        time.sleep(0.1)
+    gone = not running()
+    if not gone:
+        os.kill(pid, 9)
+    return was and gone
+
+
 def finish(name, p):
     p.wait(timeout=120)
     lines = (TMP / f"{name}.out").read_text().splitlines()
@@ -162,6 +186,9 @@ def main() -> int:
     chk_env = dict(os.environ, PYTHONPATH=str(HERE / "fake_ib"), FAKE_IB_RUN_SECONDS="60")
     t0 = time.time()
     chk = subprocess.Popen(FEED + ["--check"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=chk_env)
+
+    ok(leaves_with_its_engine(FEED + ["--no-book"], dict(chk_env, FAKE_IB_RUN_SECONDS="90")),
+       "the engine is killed: its feed leaves too, so IB does not refuse the next one (client id still in use)")
 
     code, ev, log = finish("main", runs["main"])
     kinds = [e["e"] for e in ev]

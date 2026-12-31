@@ -17,6 +17,7 @@ namespace FabioOrderflow.Tests
             Composition();
             Registry();
             WatchOnCards();
+            ModelMonitor();
         }
 
         static readonly DateTime T0 = new DateTime(2026, 12, 4, 9, 30, 0);
@@ -184,6 +185,53 @@ namespace FabioOrderflow.Tests
             Console.WriteLine(string.Format("  ({0} cards, {1} with model_watch: {2}; {3} set-ups)", cards, watched, string.Join(", ", per.OrderByDescending(kv => kv.Value[0] + kv.Value[1]).Select(kv => kv.Key + " " + kv.Value[0] + " met / " + kv.Value[1] + " waiting")), signals));
             T.Eq(true, watched > 0, "switched-off models appear on Laya's candle cards (model_watch)");
             T.Eq(true, models.Any(m => m == "MomentumTrend" || m == "ReloadTrend" || m == "Trapped"), "trend models are among them");
+        }
+
+        /// <summary>The models monitor (/state.models) agrees with the candle cards on every candle: what met its rules, the counts of the day, the engine's own set-ups.</summary>
+        static void ModelMonitor()
+        {
+            var path = System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../data/DEMO.bars.gz");
+            if (!System.IO.File.Exists(path)) { Console.WriteLine("  (skipped: run ./backtest.sh demo to build data/DEMO.bars.gz)"); return; }
+            const string zones = "ZoneReaction (delta and 3-month levels)";
+            var p = new FabioParams();
+            var s = BarFile.Load(path, false, p.RthStart, p.RthEnd, null, new DateTime(2023, 4, 1));
+            var eng = new FabioEngine(p);
+            var met = new Dictionary<string, int>(); DateTime day = DateTime.MinValue, first = DateTime.MinValue;
+            int candles = 0, readings = 0, metAll = 0, signals = 0; string wrong = null; EngineState st = null;
+            for (int i = 0; i < s.Bars.Count && wrong == null; i++)
+            {
+                st = eng.Update(i, s.Bars[i], s.Levels[i], false);
+                foreach (var c in st.ClosedCandles)
+                {
+                    candles++;
+                    if (c.Session != day) { met.Clear(); day = c.Session; }
+                    if (first == DateTime.MinValue) first = c.Session;
+                    if (c.Session == first && st.Models.Count == 0) continue;               // the first session: no prior value area to trade from yet
+                    if (st.ModelsAsOf != c.Time || st.ModelsSession != c.Session) { wrong = "as of " + st.ModelsAsOf + " for the " + c.Time + " candle"; break; }
+                    if (st.Models.Count != ModelRegistry.All.Count() + 1) { wrong = st.Models.Count + " models on the monitor"; break; }
+                    var card = new HashSet<string>((c.Watch ?? new List<SetupEvaluation>()).Where(w => w.AllRequiredMet).Select(w => w.Model == "ZoneReaction" ? zones : w.Model));
+                    var mon = new HashSet<string>(st.Models.Where(m => !m.On && m.Best != null && m.Best.AllRequiredMet).Select(m => m.Model));
+                    bool cut = c.Watch != null && c.Watch.Count >= 4;                       // the card lists at most four
+                    if (!card.IsSubsetOf(mon) || (!cut && !mon.IsSubsetOf(card))) { wrong = c.Time + ": card " + string.Join(",", card) + " / monitor " + string.Join(",", mon); break; }
+                    foreach (var m in mon) { int n; met.TryGetValue(m, out n); met[m] = n + 1; metAll++; }
+                    foreach (var m in st.Models.Where(x => !x.On)) { int n; met.TryGetValue(m.Model, out n); if (n != m.MetToday) { wrong = c.Time + ": " + m.Model + " met " + m.MetToday + " today, the candles say " + n; break; } }
+                    readings += st.Models.Count(m => m.Best != null);
+                    foreach (var sg in st.NewSignals)
+                    {
+                        signals++; var own = st.Models.FirstOrDefault(m => m.On && m.Model == sg.Model);
+                        if (own == null || own.MetToday == 0 || own.Best == null || !own.Best.AllRequiredMet) { wrong = c.Time + ": the engine's " + sg.Model + " set-up is not on the monitor"; break; }
+                    }
+                    if (wrong != null) break;
+                }
+            }
+            T.Expect(wrong == null && metAll > 0 && signals > 0, string.Format("models monitor = the candle cards on {0} candles ({1} readings, {2} with all rules met, {3} engine set-ups){4}", candles, readings, metAll, signals, wrong == null ? "" : ": " + wrong));
+            var js = LayaBridge.StateToJson(st, "ES", st.LastBarTime, null, 0);
+            var models = (Json.Parse(js) as Dictionary<string, object>)["models"] as Dictionary<string, object>;
+            var list = (models["list"] as List<object>).Cast<Dictionary<string, object>>().ToList();
+            T.Expect(list.Count == st.Models.Count && list.All(m => m.ContainsKey("model") && m["on"] is bool && m.ContainsKey("met_today")) && list.Count(m => (bool)m["on"]) >= 1
+                     && (string)models["session"] == st.ModelsSession.ToString("yyyy-MM-dd"), "/state carries every model with its switch, its count of today and the session it is from");
+            T.Expect(list.Where(m => m.ContainsKey("rules")).All(m => Convert.ToInt32(m["rules_met"]) == Convert.ToInt32(m["rules"]) - (m.ContainsKey("missing") ? ((List<object>)m["missing"]).Count : 0)),
+                     "each reading: rules met + missing = the rules it needs");
         }
 
         static void Registry()
