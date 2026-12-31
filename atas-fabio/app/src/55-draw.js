@@ -135,15 +135,18 @@
     CH.fpRange = { key: key, lo: lo, hi: hi, one: one }; return [lo, hi];
   }
 
+  /** Minutes between two times on the axis: round ones as on a clock (10:00, 10:30), at least 84 px apart. */
+  function clockStep(tf, slot) { return [1, 2, 3, 5, 10, 15, 30, 60, 120, 240].filter(function (m) { return m % tf === 0 && m / tf * slot >= 84; })[0] || Math.ceil(84 / slot) * tf; }
+  function onClock(b, every) { var t = String(b.time); return (+t.substr(11, 2) * 60 + +t.substr(14, 2)) % every === 0; }
   function drawGrid(F) {
     var g = F.g, T = F.T, raw = (F.hi - F.lo) * 52 / F.plotH, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 2.5, 5, 10].map(function (m) { return m * mag; }).filter(function (s) { return s >= raw; })[0] || raw;
-    F.step = step = Math.max(CH.tick, Math.round(step / CH.tick) * CH.tick); F.every = Math.max(1, Math.ceil(84 / F.slot));
+    F.step = step = Math.max(CH.tick, Math.round(step / CH.tick) * CH.tick); F.every = clockStep(Math.max(1, Math.round(chartTf() / 60000)), F.slot);
     g.strokeStyle = T.line; g.lineWidth = 1; g.globalAlpha = 0.6;
     for (var p = Math.ceil(F.lo / step) * step; p <= F.hi; p += step) hline(g, 0, F.plotW, F.y(p));
     for (var i = F.i0; i <= F.i1; i++) {
       var b = F.bars[i], brk = i > 0 && b.session && b.session !== F.bars[i - 1].session, x = Math.round(F.xc(i) - (brk ? F.slot / 2 : 0)) + 0.5;
       if (brk) { g.globalAlpha = 0.9; g.strokeStyle = T.faint; g.setLineDash([2, 5]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, F.H - F.TB); g.stroke(); g.setLineDash([]); g.globalAlpha = 0.6; g.strokeStyle = T.line; }   // a new session
-      else if (i % F.every === 0) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, F.H - F.TB); g.stroke(); }
+      else if (onClock(b, F.every)) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, F.H - F.TB); g.stroke(); }
     }
     g.globalAlpha = 1;
   }
@@ -369,15 +372,17 @@
   //    From the live list (placed by time inside the candle); candles it does not reach (a restart, more than 400 ago) use
   //    their card's big trades, at the candle's centre. One source per candle, so nothing is drawn twice.
   function drawBubbles(F) {
-    var vis = [], max = 1, from = S.bigs.length && F.off != null ? S.bigs[0][0] - F.off : Infinity, card = {}, D = F.cv.dataset, nCard = 0, i;
+    var vis = [], max = 1, from = S.bigs.length && F.off != null ? S.bigs[0][0] - F.off : Infinity, card = {}, D = F.cv.dataset, i;
     for (i = F.i0; i <= F.i1; i++) if (!F.bars[i].forming && F.bars[i].bigs && F.bars[i].ms < from) card[i] = true;
-    if (F.off != null) S.bigs.forEach(function (b) { var L = F.locate(b[0]); if (L && L.i >= F.i0 && L.i <= F.i1 && !card[L.i] && b[1] >= F.lo && b[1] <= F.hi) vis.push([L.x, b[1], b[2], b[3]]); });
-    Object.keys(card).forEach(function (k) { F.bars[k].bigs.forEach(function (t) { if (t[0] >= F.lo && t[0] <= F.hi) { vis.push([F.cx(+k), t[0], t[1], t[2]]); nCard++; } }); });
+    if (F.off != null) S.bigs.forEach(function (b) { var L = F.locate(b[0]); if (L && L.i >= F.i0 && L.i <= F.i1 && !card[L.i] && b[1] >= F.lo && b[1] <= F.hi) vis.push([L.x, b[1], b[2], b[3], L.i]); });
+    Object.keys(card).forEach(function (k) { F.bars[k].bigs.forEach(function (t) { if (t[0] >= F.lo && t[0] <= F.hi) vis.push([F.cx(+k), t[0], t[1], t[2], +k]); }); });
     vis.forEach(function (v) { max = Math.max(max, v[2]); }); vis.sort(function (a, b) { return b[2] - a[2]; });   // the largest behind
-    var top = F.fp ? 13 : Math.min(19, 6.5 + F.slot * 0.4); D.bubbleLabels = String(spheres(F.g, vis.map(function (v) { return [v[0], F.y(v[1]), 3.5 + (top - 3.5) * Math.sqrt(v[2] / max), v[3], short(v[2])]; })));
-    D.bubbles = String(vis.length); D.bubblesFromCards = String(nCard); F.bigMax = max;
+    // Fabio: no more than about 3 big trades a candle. Narrow candles show their 3 largest, so the candle stays in sight; closer in, all of them
+    var all = vis.length, per = {}; if (F.slot < 40) vis = vis.filter(function (v) { return (per[v[4]] = (per[v[4]] || 0) + 1) <= 3; });
+    var top = F.fp ? 13 : Math.min(19, 5 + F.slot * 0.33); D.bubbleLabels = String(spheres(F.g, vis.map(function (v) { return [v[0], F.y(v[1]), 3.5 + (top - 3.5) * Math.sqrt(v[2] / max), v[3], short(v[2])]; })));
+    D.bubbles = String(vis.length); D.bubblesHidden = String(all - vis.length); D.bubblesFromCards = String(vis.filter(function (v) { return card[v[4]]; }).length); F.bigMax = max;
     var min = S.live && S.live.big_trade_min, base = S.live && S.live.big_trade_base;                                    // Fabio: more than ~3 a candle, raise the filter
-    var cap = min ? "bubbles: orders ≥ " + min + " contracts" + (base && min > base ? " (raised from " + base + " after a busy candle)" : "") : "";
+    var cap = min ? "bubbles: orders ≥ " + min + " contracts" + (base && min > base ? " (raised from " + base + " after a busy candle)" : "") + (all > vis.length ? ", the 3 largest of each candle: zoom in for all" : "") : "";
     if (cap) { F.g.font = "500 10.5px " + F.T.body; F.g.fillStyle = F.T.muted; F.g.fillText(cap, 10, F.plotB - 8); }
     D.bigMin = String(min || ""); D.bigCaption = cap;
   }
@@ -532,12 +537,12 @@
     } else { g.fillStyle = lc.base; g.font = "600 11px " + T.mono; g.fillText((last > F.hi ? "▲ " : "▼ ") + fmt(last), W + 8, last > F.hi ? 10 : F.plotB - 10); }
     g.textBaseline = "alphabetic";
     g.fillStyle = T.panel2; g.fillRect(0, F.H - F.TB, W, F.TB); g.fillStyle = T.line; g.fillRect(0, F.H - F.TB, F.W, 1);
-    g.font = "500 10.5px " + T.mono; g.fillStyle = T.muted; g.textAlign = "center"; var busy = -1e9;
+    g.font = "500 10.5px " + T.mono; g.fillStyle = T.muted; g.textAlign = "center"; var busy = -1e9, times = [];
     for (var i = F.i0; i <= F.i1; i++) {
-      var b = F.bars[i], day = i > 0 && b.session && b.session !== F.bars[i - 1].session, x = F.xc(i); if (!day && i % F.every) continue; if (x < 16 || x > W - 14 || x - busy < 44) continue; busy = x;
-      g.fillStyle = day ? T.ink : T.muted; g.fillText(day ? String(b.session).substr(5) : hhmm(b.time), x, F.H - 7);
+      var b = F.bars[i], day = i > 0 && b.session && b.session !== F.bars[i - 1].session, x = F.xc(i); if (!day && !onClock(b, F.every)) continue; if (x < 16 || x > W - 14 || x - busy < 44) continue; busy = x;
+      var tx = day ? String(b.session).substr(5) : hhmm(b.time); g.fillStyle = day ? T.ink : T.muted; g.fillText(tx, x, F.H - 7); times.push(tx);
     }
-    g.textAlign = "left";
+    g.textAlign = "left"; F.cv.dataset.times = times.join(" ");
   }
 
   // ---- 11. the read-out: the candle under the cursor, or the last one

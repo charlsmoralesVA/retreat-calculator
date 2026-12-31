@@ -27,7 +27,7 @@
       safely(renderLive);
     }).catch(function () {
       S.liveTry++;
-      if (S.liveOn && S.liveTry > 8) { S.liveOn = false; }
+      if (S.liveOn && S.liveTry > 8) { S.liveOn = false; safely(chartMeta); }
     }).then(function () {
       S.livePolling = false;
       setTimeout(pollLive, fresh ? 0 : S.liveOn || S.liveTry < 3 ? (S.live && S.live.v != null ? 100 : 250) : S.liveShown ? 1000 : 15000);   // ATAS / no live feed: every 15 s
@@ -49,7 +49,7 @@
 
   function renderLive() {
     var d = S.live; if (!d) return;
-    fxPrice(d.last); renderBar(); renderBattle(); renderDom();
+    fxPrice(d.last); renderBar(); renderBattle(); renderDom(); chartMeta();
     var ib = /Interactive Brokers/.test(d.source || ""), lag = d.lag_ms == null ? "" : ib && d.lag_ms < 1000 ? " · under 1 s behind the exchange"
       : " · " + Math.max(0, Math.round(d.lag_ms)) + " ms behind the exchange";
     setText("liveMeta", (d.live ? "real time" : "catching up") + lag + " · " + (d.source || ""));
@@ -201,7 +201,7 @@
       a[i * 4 + 3] = 255 * (p[4] + (q[4] - p[4]) * f);
     }
     st.forEach(function (s) { css.push("rgba(" + s[1] + "," + s[2] + "," + s[3] + "," + s[4] + ") " + Math.round(s[0] * 100) + "%"); });
-    $("heatScale").querySelector("i").style.background = "linear-gradient(90deg," + css.join(",") + ")";
+    $("heatScale").hidden = false; $("heatScale").querySelector("i").style.background = "linear-gradient(90deg," + css.join(",") + ")";
     return (S.lut = { key: key, a: a });
   }
   /** The size that counts as "heaviest" (red). Moves only when the market's sizes really changed, so colours do not flicker. */

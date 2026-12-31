@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Laya Tape Desk</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -392,7 +393,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
         <button type="button" id="splitBtn" aria-pressed="false" title="Show the order-book heatmap under the candles (live feed)">Split</button>
       </div>
       <p class="legend" id="chartLegend">Drag: scroll &middot; wheel: zoom &middot; click: read &middot; double-click: now</p>
-      <span class="scale" id="heatScale">thin<i></i>heavy</span>
+      <span class="scale" id="heatScale" hidden>thin<i></i>heavy</span>
       <div class="seg zoom" role="group" aria-label="Zoom">
         <button type="button" id="chZoomOut" aria-label="Zoom out">&minus;</button><button type="button" id="chZoomIn" aria-label="Zoom in">+</button><button type="button" id="chLatest">Latest</button>
       </div>
@@ -1262,7 +1263,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
       safely(renderLive);
     }).catch(function () {
       S.liveTry++;
-      if (S.liveOn && S.liveTry > 8) { S.liveOn = false; }
+      if (S.liveOn && S.liveTry > 8) { S.liveOn = false; safely(chartMeta); }
     }).then(function () {
       S.livePolling = false;
       setTimeout(pollLive, fresh ? 0 : S.liveOn || S.liveTry < 3 ? (S.live && S.live.v != null ? 100 : 250) : S.liveShown ? 1000 : 15000);   // ATAS / no live feed: every 15 s
@@ -1284,7 +1285,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
 
   function renderLive() {
     var d = S.live; if (!d) return;
-    fxPrice(d.last); renderBar(); renderBattle(); renderDom();
+    fxPrice(d.last); renderBar(); renderBattle(); renderDom(); chartMeta();
     var ib = /Interactive Brokers/.test(d.source || ""), lag = d.lag_ms == null ? "" : ib && d.lag_ms < 1000 ? " · under 1 s behind the exchange"
       : " · " + Math.max(0, Math.round(d.lag_ms)) + " ms behind the exchange";
     setText("liveMeta", (d.live ? "real time" : "catching up") + lag + " · " + (d.source || ""));
@@ -1436,7 +1437,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
       a[i * 4 + 3] = 255 * (p[4] + (q[4] - p[4]) * f);
     }
     st.forEach(function (s) { css.push("rgba(" + s[1] + "," + s[2] + "," + s[3] + "," + s[4] + ") " + Math.round(s[0] * 100) + "%"); });
-    $("heatScale").querySelector("i").style.background = "linear-gradient(90deg," + css.join(",") + ")";
+    $("heatScale").hidden = false; $("heatScale").querySelector("i").style.background = "linear-gradient(90deg," + css.join(",") + ")";
     return (S.lut = { key: key, a: a });
   }
   /** The size that counts as "heaviest" (red). Moves only when the market's sizes really changed, so colours do not flicker. */
@@ -1542,7 +1543,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
   // ------------------------------------------------------------------ the chart's data: real-time candles with Fabio's tools
   // Index-based x axis: one slot per candle, the forming candle (GET /live, 10x a second) at the right. Heatmap columns
   // (1 s) and big trades are placed inside their candle by time. Prices autoscale to the visible candles.
-  var CH = { bars: {}, list: [], loaded: false, slot: 16, shift: 0, yZoom: 1, yPan: 0, hover: null, drag: null, queued: false, off: null, tick: 0.25,
+  var CH = { bars: {}, list: [], loaded: false, slot: 20, shift: 0, yZoom: 1, yPan: 0, hover: null, drag: null, queued: false, off: null, tick: 0.25,
              d3: true, motion: true, book: true, view: "flow",
              ly: { heat: true, bubbles: true, fp: true, abs: true, profile: true, value: true, vwap: true, ib: true, delta: true, gamma: true, ema: true, vol: true, cvd: true, stats: true, sig: true } };
   var FP_SLOT = 56;    // px per candle from which the footprint (bid x ask at every price) replaces the candle
@@ -1584,7 +1585,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
   }
 
   // ---- candles
-  function chartReset() { CH.bars = {}; CH.list = []; CH.loaded = false; CH.shift = 0; CH.rev = (CH.rev || 0) + 1; CH.heatImg = {}; CH.at = null; CH.form = null; CH.ended = null; CH.prof = null; }
+  function chartReset() { CH.bars = {}; CH.list = []; CH.loaded = false; CH.shift = 0; CH.slot = VIEWS.flow.slot; CH.rev = (CH.rev || 0) + 1; CH.heatImg = {}; CH.at = null; CH.form = null; CH.ended = null; CH.prof = null; }
   function chartMerge(list) {
     (list || []).forEach(function (c) { if (c && c.bar) CH.bars[c.seq] = c; });
     var keys = Object.keys(CH.bars).map(Number).sort(function (a, b) { return a - b; });
@@ -1733,8 +1734,11 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
    *  number half hidden behind its neighbour could be read as another number, so it is left out (the list has them all). */
   function spheres(g, list) {
     var T = theme(), n = 0; list.forEach(function (s) { sphere(g, s[0], s[1], s[2], s[3]); });
-    g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = CH.d3 ? (T.light ? "#ffffff" : "#04110c") : T.ink;
-    list.forEach(function (s, i) { var f = labelSize(s[2], s[4]); if (!f || labelCovered(list, i)) return; g.font = "600 " + f.toFixed(1) + "px " + T.mono; g.fillText(s[4], s[0], s[1] + 0.5); n++; });
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = CH.d3 ? "#ffffff" : T.ink; g.strokeStyle = "rgba(4,10,14,.72)"; g.lineWidth = 2.6; g.lineJoin = "round";
+    list.forEach(function (s, i) {
+      var f = labelSize(s[2], s[4]); if (!f || labelCovered(list, i)) return;
+      g.font = "600 " + f.toFixed(1) + "px " + T.mono; if (CH.d3) g.strokeText(s[4], s[0], s[1] + 0.5); g.fillText(s[4], s[0], s[1] + 0.5); n++;
+    });
     g.textAlign = "left"; g.textBaseline = "alphabetic"; return n;
   }
   function labelSize(r, text) { var f = Math.min(12, Math.max(9, r * 0.78)); return r >= 9 && text.length * f * 0.6 < r * 1.9 ? f : 0; }     // the figures are 0.6 em wide
@@ -1745,18 +1749,19 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
     }
     return false;
   }
-  /** A big trade: a lit sphere (green bought at the offer, red sold at the bid), or a flat disc with 3D off. */
+  /** A big trade: a glass ball (green bought at the offer, red sold at the bid) that lets the candle behind it show, or a flat disc with 3D off. */
   function sphere(g, x, y, r, side) {
     var T = theme(), t = side === "B" ? T.buy : side === "A" ? T.sell : { base: T.muted, hi: T.ink, lo: T.faint }, R = Math.max(2, Math.round(r * 2) / 2), dpr = Math.min(3, window.devicePixelRatio || 1);
     var pad = 4, sz = Math.ceil((R + pad) * 2 * dpr);
     var c = sprite("sph" + (CH.d3 ? "3" : "2") + side + R + "@" + dpr, sz, sz, function (q) {
       q.scale(dpr, dpr); var m = R + pad;
       if (!CH.d3) { q.fillStyle = rgba(t.base, 0.42); q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill(); q.strokeStyle = t.base; q.lineWidth = 1.4; q.stroke(); return; }
-      var sh = q.createRadialGradient(m + 1, m + 2, R * 0.6, m + 1, m + 2, R + pad - 1); sh.addColorStop(0, "rgba(0,0,0,.45)"); sh.addColorStop(1, "rgba(0,0,0,0)"); q.fillStyle = sh; q.fillRect(0, 0, m * 2, m * 2);
-      var b = q.createRadialGradient(m - R * 0.38, m - R * 0.42, R * 0.05, m, m, R * 1.04);
-      b.addColorStop(0, mix(t.hi, "#ffffff", 0.55)); b.addColorStop(0.22, t.hi); b.addColorStop(0.58, t.base); b.addColorStop(0.92, t.lo); b.addColorStop(1, mix(t.lo, "#000000", 0.35));
-      q.globalAlpha = 0.94; q.fillStyle = b; q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill();
-      q.globalAlpha = 0.75; var rim = q.createRadialGradient(m + R * 0.3, m + R * 0.42, R * 0.35, m, m, R); rim.addColorStop(0, "rgba(255,255,255,0)"); rim.addColorStop(0.9, "rgba(255,255,255,0)"); rim.addColorStop(1, rgba(t.hi, 0.75)); q.fillStyle = rim; q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill();
+      var disc = function (fill) { q.fillStyle = fill; q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill(); };
+      var b = q.createRadialGradient(m - R * 0.2, m - R * 0.25, R * 0.1, m, m, R);                     // the body: clear in the middle, dense at the edge
+      b.addColorStop(0, rgba(t.base, 0.42)); b.addColorStop(0.55, rgba(t.base, 0.55)); b.addColorStop(0.86, rgba(t.base, 0.82)); b.addColorStop(1, rgba(t.lo, 0.95)); disc(b);
+      var lit = q.createRadialGradient(m + R * 0.35, m + R * 0.5, 0, m + R * 0.35, m + R * 0.5, R * 0.8); lit.addColorStop(0, rgba(t.hi, 0.3)); lit.addColorStop(1, rgba(t.hi, 0)); disc(lit);   // light gathered at the far side
+      var sp = q.createRadialGradient(m - R * 0.4, m - R * 0.46, 0, m - R * 0.4, m - R * 0.46, R * 0.34); sp.addColorStop(0, "rgba(255,255,255,.9)"); sp.addColorStop(0.4, "rgba(255,255,255,.3)"); sp.addColorStop(1, "rgba(255,255,255,0)"); disc(sp);   // the reflection
+      q.strokeStyle = rgba(t.hi, 0.9); q.lineWidth = 1; q.beginPath(); q.arc(m, m, R - 0.5, 0, 6.2832); q.stroke();
     });
     g.drawImage(c, x - R - pad, y - R - pad, (R + pad) * 2, (R + pad) * 2);
   }
@@ -1898,15 +1903,18 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
     CH.fpRange = { key: key, lo: lo, hi: hi, one: one }; return [lo, hi];
   }
 
+  /** Minutes between two times on the axis: round ones as on a clock (10:00, 10:30), at least 84 px apart. */
+  function clockStep(tf, slot) { return [1, 2, 3, 5, 10, 15, 30, 60, 120, 240].filter(function (m) { return m % tf === 0 && m / tf * slot >= 84; })[0] || Math.ceil(84 / slot) * tf; }
+  function onClock(b, every) { var t = String(b.time); return (+t.substr(11, 2) * 60 + +t.substr(14, 2)) % every === 0; }
   function drawGrid(F) {
     var g = F.g, T = F.T, raw = (F.hi - F.lo) * 52 / F.plotH, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 2.5, 5, 10].map(function (m) { return m * mag; }).filter(function (s) { return s >= raw; })[0] || raw;
-    F.step = step = Math.max(CH.tick, Math.round(step / CH.tick) * CH.tick); F.every = Math.max(1, Math.ceil(84 / F.slot));
+    F.step = step = Math.max(CH.tick, Math.round(step / CH.tick) * CH.tick); F.every = clockStep(Math.max(1, Math.round(chartTf() / 60000)), F.slot);
     g.strokeStyle = T.line; g.lineWidth = 1; g.globalAlpha = 0.6;
     for (var p = Math.ceil(F.lo / step) * step; p <= F.hi; p += step) hline(g, 0, F.plotW, F.y(p));
     for (var i = F.i0; i <= F.i1; i++) {
       var b = F.bars[i], brk = i > 0 && b.session && b.session !== F.bars[i - 1].session, x = Math.round(F.xc(i) - (brk ? F.slot / 2 : 0)) + 0.5;
       if (brk) { g.globalAlpha = 0.9; g.strokeStyle = T.faint; g.setLineDash([2, 5]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, F.H - F.TB); g.stroke(); g.setLineDash([]); g.globalAlpha = 0.6; g.strokeStyle = T.line; }   // a new session
-      else if (i % F.every === 0) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, F.H - F.TB); g.stroke(); }
+      else if (onClock(b, F.every)) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, F.H - F.TB); g.stroke(); }
     }
     g.globalAlpha = 1;
   }
@@ -2132,15 +2140,17 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
   //    From the live list (placed by time inside the candle); candles it does not reach (a restart, more than 400 ago) use
   //    their card's big trades, at the candle's centre. One source per candle, so nothing is drawn twice.
   function drawBubbles(F) {
-    var vis = [], max = 1, from = S.bigs.length && F.off != null ? S.bigs[0][0] - F.off : Infinity, card = {}, D = F.cv.dataset, nCard = 0, i;
+    var vis = [], max = 1, from = S.bigs.length && F.off != null ? S.bigs[0][0] - F.off : Infinity, card = {}, D = F.cv.dataset, i;
     for (i = F.i0; i <= F.i1; i++) if (!F.bars[i].forming && F.bars[i].bigs && F.bars[i].ms < from) card[i] = true;
-    if (F.off != null) S.bigs.forEach(function (b) { var L = F.locate(b[0]); if (L && L.i >= F.i0 && L.i <= F.i1 && !card[L.i] && b[1] >= F.lo && b[1] <= F.hi) vis.push([L.x, b[1], b[2], b[3]]); });
-    Object.keys(card).forEach(function (k) { F.bars[k].bigs.forEach(function (t) { if (t[0] >= F.lo && t[0] <= F.hi) { vis.push([F.cx(+k), t[0], t[1], t[2]]); nCard++; } }); });
+    if (F.off != null) S.bigs.forEach(function (b) { var L = F.locate(b[0]); if (L && L.i >= F.i0 && L.i <= F.i1 && !card[L.i] && b[1] >= F.lo && b[1] <= F.hi) vis.push([L.x, b[1], b[2], b[3], L.i]); });
+    Object.keys(card).forEach(function (k) { F.bars[k].bigs.forEach(function (t) { if (t[0] >= F.lo && t[0] <= F.hi) vis.push([F.cx(+k), t[0], t[1], t[2], +k]); }); });
     vis.forEach(function (v) { max = Math.max(max, v[2]); }); vis.sort(function (a, b) { return b[2] - a[2]; });   // the largest behind
-    var top = F.fp ? 13 : Math.min(19, 6.5 + F.slot * 0.4); D.bubbleLabels = String(spheres(F.g, vis.map(function (v) { return [v[0], F.y(v[1]), 3.5 + (top - 3.5) * Math.sqrt(v[2] / max), v[3], short(v[2])]; })));
-    D.bubbles = String(vis.length); D.bubblesFromCards = String(nCard); F.bigMax = max;
+    // Fabio: no more than about 3 big trades a candle. Narrow candles show their 3 largest, so the candle stays in sight; closer in, all of them
+    var all = vis.length, per = {}; if (F.slot < 40) vis = vis.filter(function (v) { return (per[v[4]] = (per[v[4]] || 0) + 1) <= 3; });
+    var top = F.fp ? 13 : Math.min(19, 5 + F.slot * 0.33); D.bubbleLabels = String(spheres(F.g, vis.map(function (v) { return [v[0], F.y(v[1]), 3.5 + (top - 3.5) * Math.sqrt(v[2] / max), v[3], short(v[2])]; })));
+    D.bubbles = String(vis.length); D.bubblesHidden = String(all - vis.length); D.bubblesFromCards = String(vis.filter(function (v) { return card[v[4]]; }).length); F.bigMax = max;
     var min = S.live && S.live.big_trade_min, base = S.live && S.live.big_trade_base;                                    // Fabio: more than ~3 a candle, raise the filter
-    var cap = min ? "bubbles: orders ≥ " + min + " contracts" + (base && min > base ? " (raised from " + base + " after a busy candle)" : "") : "";
+    var cap = min ? "bubbles: orders ≥ " + min + " contracts" + (base && min > base ? " (raised from " + base + " after a busy candle)" : "") + (all > vis.length ? ", the 3 largest of each candle: zoom in for all" : "") : "";
     if (cap) { F.g.font = "500 10.5px " + F.T.body; F.g.fillStyle = F.T.muted; F.g.fillText(cap, 10, F.plotB - 8); }
     D.bigMin = String(min || ""); D.bigCaption = cap;
   }
@@ -2295,12 +2305,12 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
     } else { g.fillStyle = lc.base; g.font = "600 11px " + T.mono; g.fillText((last > F.hi ? "▲ " : "▼ ") + fmt(last), W + 8, last > F.hi ? 10 : F.plotB - 10); }
     g.textBaseline = "alphabetic";
     g.fillStyle = T.panel2; g.fillRect(0, F.H - F.TB, W, F.TB); g.fillStyle = T.line; g.fillRect(0, F.H - F.TB, F.W, 1);
-    g.font = "500 10.5px " + T.mono; g.fillStyle = T.muted; g.textAlign = "center"; var busy = -1e9;
+    g.font = "500 10.5px " + T.mono; g.fillStyle = T.muted; g.textAlign = "center"; var busy = -1e9, times = [];
     for (var i = F.i0; i <= F.i1; i++) {
-      var b = F.bars[i], day = i > 0 && b.session && b.session !== F.bars[i - 1].session, x = F.xc(i); if (!day && i % F.every) continue; if (x < 16 || x > W - 14 || x - busy < 44) continue; busy = x;
-      g.fillStyle = day ? T.ink : T.muted; g.fillText(day ? String(b.session).substr(5) : hhmm(b.time), x, F.H - 7);
+      var b = F.bars[i], day = i > 0 && b.session && b.session !== F.bars[i - 1].session, x = F.xc(i); if (!day && !onClock(b, F.every)) continue; if (x < 16 || x > W - 14 || x - busy < 44) continue; busy = x;
+      var tx = day ? String(b.session).substr(5) : hhmm(b.time); g.fillStyle = day ? T.ink : T.muted; g.fillText(tx, x, F.H - 7); times.push(tx);
     }
-    g.textAlign = "left";
+    g.textAlign = "left"; F.cv.dataset.times = times.join(" ");
   }
 
   // ---- 11. the read-out: the candle under the cursor, or the last one
@@ -2447,7 +2457,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
 
   // Views: which tools are on and how close the chart is. All of them stay one click away in the tool rail.
   var VIEWS = {
-    flow: { off: [], slot: 16 },
+    flow: { off: [], slot: 20 },
     footprint: { off: ["heat", "bubbles", "ema"], slot: 118 },
     profile: { off: ["heat", "bubbles", "fp", "abs", "ema", "stats"], slot: 12 },
     heat: null,                                                                      // the order book second by second takes the stage; tools and zoom stay as they are
@@ -2596,6 +2606,7 @@ button:disabled { opacity: .45; cursor: default; box-shadow: none }
   function showExample(reason) {
     S.mode = "example";
     S.state = EX.state; S.candles = EX.candles; chartReset(); chartMerge(EX.candles); S.setups = EX.setups; S.plan = EX.plan || null; S.history = EX.history || null;
+    CH.slot = Math.max(CH.slot, Math.min(46, Math.floor(($("chart").clientWidth - 104) * 0.78 / CH.list.length)));       // a short practice day: candles as wide as the chart allows
     $("exampleBanner").hidden = false;
     if (reason) $("exampleText").textContent = reason;
     setPill("bridgePill", "bridgeText", "wait", "Bridge: example data");

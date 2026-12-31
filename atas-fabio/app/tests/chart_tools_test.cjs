@@ -4,7 +4,9 @@
 // candles and in the live list, then the overnight session. Checks what the chart draws (its data-* hooks):
 //   - signals: side, model, entry / stop / target and Laya's decision for each engine set-up; her alert; the watch
 //   - CVD: no point for candles without order flow, "partial" when the session's CVD misses them
-//   - bubbles: the live list where it reaches, the candles' own big trades before it, never both for one candle
+//   - bubbles: the live list where it reaches, the candles' own big trades before it, never both for one candle; narrow
+//     candles show their 3 largest and say so, closer in every one is drawn
+//   - the time axis: round times, as on a clock
 //   - IB lines: dIBH / dIBL while the first hour is forming, IBH / IBL once complete
 //   - overnight: the forming candle is kept out of the cash session; the profile is the finished session's, coloured
 //     with its value area
@@ -53,7 +55,7 @@ const cards = [
   card(D, '09:40', 101, 101.25, 100.5, 100.75, 0, { noFlow: true }),
   card(D, '09:45', 100.75, 101, 100.25, 100.5, -30, { partial: true }),
   card(D, '09:50', 100.5, 100.75, 100, 100.25, -40, { partial: true, bigs: [[100.25, 80, 'A'], [100, 65, 'A']] }),
-  card(D, '09:55', 100.25, 100.5, 99.75, 100.25, 10, { partial: true, bigs: [[99.75, 90, 'B']] }),
+  card(D, '09:55', 100.25, 100.5, 99.75, 100.25, 10, { partial: true, bigs: [[99.75, 90, 'B'], [100, 61, 'A'], [100.25, 88, 'B'], [100.25, 70, 'A'], [100.5, 85, 'B']] }),
   card(D, '10:00', 100.25, 100.75, 100, 100.5, 35, { partial: true, setups: [{ ticket: 'T1', model: 'ZoneReaction', tag: 'ZoneReaction VAL', side: 'Long', zone: 'prior VAL', zone_price: 99.5, entry: 100.5, stop: 99.25, target: 103, rr: 2 }] }),
   card(D, '10:05', 100.5, 101, 100.25, 100.75, 20, { partial: true }),
   card(D, '10:10', 100.75, 101.5, 100.5, 101, -15, { partial: true, setups: [{ ticket: 'T2', model: 'ZoneReaction', tag: 'ZoneReaction VAH', side: 'Short', zone: 'prior VAH', zone_price: 101.5, entry: 101, stop: 102, target: 99, rr: 2 }] }),
@@ -145,10 +147,16 @@ const bridge = http.createServer((req, res) => {
     check((await attr('cvd-partial')) === '1', 'CVD: flagged partial (the session misses the history candles\' delta)');
 
     // ---- bubbles: card big trades before the live list, the live list after; one source per candle
-    check(+(await attr('bubbles')) === 5 && +(await attr('bubbles-from-cards')) === 4,
-          `bubbles: 4 from the candles' own big trades (before the live list) + 1 live = ${await attr('bubbles')} (${await attr('bubbles-from-cards')} from cards)`);
+    check(+(await attr('bubbles')) === 9 && +(await attr('bubbles-from-cards')) === 8 && (await attr('bubbles-hidden')) === '0',
+          `bubbles: 8 from the candles' own big trades (before the live list) + 1 live = ${await attr('bubbles')} (${await attr('bubbles-from-cards')} from cards)`);
     check((await attr('big-min')) === '60' && (await attr('big-caption')) === 'bubbles: orders ≥ 60 contracts',
           `the bubble filter in use is shown (${await attr('big-caption')})`);
+    const close = await attr('times'); for (let i = 0; i < 3; i++) await page.click('#chZoomOut'); await sleep(500);
+    const far = await attr('times'), round = (s, m) => s.includes(':') && s.split(' ').filter(x => x.includes(':')).every(x => (+x.slice(0, 2) * 60 + +x.slice(3)) % m === 0);
+    check(+(await attr('bubbles')) === 7 && +(await attr('bubbles-from-cards')) === 6 && +(await attr('bubbles-hidden')) === 2 && (await attr('big-caption')) === 'bubbles: orders ≥ 60 contracts, the 3 largest of each candle: zoom in for all',
+          `bubbles on narrow candles: the 3 largest of each candle, and the chart says so (${await attr('bubbles')} drawn, ${await attr('bubbles-hidden')} left out)`);
+    check(round(far, 30) && round(close, 10), `the time axis shows round times at both zooms (${far} | ${close})`);
+    for (let i = 0; i < 3; i++) await page.click('#chZoomIn'); await sleep(500);
     sc.bmin = 75;                                     // a candle with more than 3 big trades raised the filter (Fabio's rule)
     check(await until(async () => (await attr('big-caption')) === 'bubbles: orders ≥ 75 contracts (raised from 60 after a busy candle)', 5000),
           `a raised filter says so (${await attr('big-caption')})`);

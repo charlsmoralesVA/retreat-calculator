@@ -38,6 +38,7 @@
   function showExample(reason) {
     S.mode = "example";
     S.state = EX.state; S.candles = EX.candles; chartReset(); chartMerge(EX.candles); S.setups = EX.setups; S.plan = EX.plan || null; S.history = EX.history || null;
+    CH.slot = Math.max(CH.slot, Math.min(46, Math.floor(($("chart").clientWidth - 104) * 0.78 / CH.list.length)));       // a short practice day: candles as wide as the chart allows
     $("exampleBanner").hidden = false;
     if (reason) $("exampleText").textContent = reason;
     setPill("bridgePill", "bridgeText", "wait", "Bridge: example data");

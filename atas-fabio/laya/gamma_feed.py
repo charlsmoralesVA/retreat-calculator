@@ -240,6 +240,26 @@ def in_window(now) -> bool:
     return now.weekday() < 5 and dt.time(8, 30) <= now.time() <= dt.time(16, 15)
 
 
+def tick(a, key: str, st: dict, now) -> None:
+    """One look at the clock: asks FlashAlpha when levels are due. Not before the feed is live: without a futures price there is
+    nothing to convert them with, and the request would be spent for nothing."""
+    if now.date() != st["day"]:
+        st.update(day=now.date(), count=0, last=0.0, early=0)
+    if not in_window(now) or st["count"] >= a.max_per_day or time.time() - st["last"] < a.minutes * 60 or es_price(a.bridge) is None:
+        return
+    st["last"] = time.time()
+    st["count"] += 1
+    try:
+        once(a, key, post=True)
+    except Exception as e:  # noqa: BLE001
+        print(time.strftime("%H:%M:%S"), "gamma: " + str(e), flush=True)
+        if "cannot convert" in str(e) and st["early"] < 3:
+            st["early"] += 1
+            st["last"] = time.time() - a.minutes * 60 + 120        # no index price: again in 2 minutes, three times a day at most
+        if "limit" in str(e) or "refused" in str(e):
+            st["count"] = a.max_per_day
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="FlashAlpha gamma levels -> Laya's bridge")
     ap.add_argument("--symbol", default="auto")
@@ -259,23 +279,9 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             print("gamma: " + str(e))
             return 1
-    count, day, last = 0, None, 0.0
+    st = {"day": None, "count": 0, "last": 0.0, "early": 0}
     while True:
-        now = dt.datetime.now(NY) if NY else dt.datetime.now()
-        if now.date() != day:
-            day, count, last = now.date(), 0, 0.0
-        if in_window(now) and count < a.max_per_day and time.time() - last >= a.minutes * 60:
-            last = time.time()
-            count += 1
-            try:
-                once(a, key, post=True)
-            except Exception as e:  # noqa: BLE001
-                print(time.strftime("%H:%M:%S"), "gamma: " + str(e), flush=True)
-                if "cannot convert" in str(e):
-                    count -= 1
-                    last = time.time() - a.minutes * 60 + 120      # no ES price yet: try again in 2 minutes
-                if "limit" in str(e) or "refused" in str(e):
-                    count = a.max_per_day
+        tick(a, key, st, dt.datetime.now(NY) if NY else dt.datetime.now())
         time.sleep(20)
 
 

@@ -53,13 +53,13 @@ Legend:
 ### Pillar 3: confirmation (battle of orders)
 | Tool | ATAS plan | Engine | Laya |
 |---|---|---|---|
-| Delta per candle against recent candles | All plans (footprint / bar delta) | **Rule** | Yes |
+| Delta per candle against recent candles | All plans (footprint / bar delta) | **Rule** | Yes; the dashboard's Battle of orders panel shows it live for the forming candle, against the last 20 (its wording limits are Assumed: under a quarter of a usual delta = even, under half the usual move for the effort = little result) |
 | Absorption: big effort, no result | All plans | **Rule** | Yes |
 | The other side wins in the body of the candle (closes their way) | All plans | **Rule** | Yes |
 | Effort vs result on the approach (the reactor filter: struggle = good, effortless explosion = skip) | All plans | **Rule** | Yes |
 | Footprint at the candle's high / low (the losing side's heavy prints at the extreme) | All plans (cluster / footprint chart) | **Confluence** | Yes: bid / ask share and delta at the high and low |
 | The full footprint (bid x ask at every price, diagonal imbalances, stacked runs); rows of 3 ticks on NQ, 1 on ES | All plans (cluster / footprint chart) | Data for Laya (imbalance ratio Assumed 3:1) | Yes: `footprint_ladder` on every new candle; the dashboard's Footprint panel |
-| Big trades ("bubbles"): about 60-75 contracts on 5 minutes; scale up if more than 3 per candle | **PLUS and up** (Big Trades) | **Confluence**: filter 60, auto-scaled; seen live, and the day's are kept through a restart; not in downloaded history | Yes: `big_buys`, `big_sells` |
+| Big trades ("bubbles"): about 60-75 contracts on 5 minutes; scale up if more than 3 per candle | **PLUS and up** (Big Trades) | **Confluence**: filter 60, auto-scaled; seen live, and the day's are kept through a restart; not in downloaded history. On the chart, narrow candles show their 3 largest and say so; closer in, every one is drawn | Yes: `big_buys`, `big_sells` |
 | Order book / heatmap (resting bids and offers) | All plans (DOM, Heatmap) | **Context** (not in SKILL.md, so never a rule): walls near price, imbalance, walls pulled or eaten since the last candle; live only | Yes: `liquidity` on every live candle; on the dashboard tape. With `--ib` / `--databento`: the live heatmap (behind the candles, as its own view, or split under them; 10 levels each side, 1 s columns, 45 min), the order-book ladder, the forming candle and its live footprint, 10 updates a second ([`IB_GUIDE.md`](IB_GUIDE.md)) |
 | Session cumulative delta | All plans (Cumulative Delta) | **Map** | Yes |
 | Stop just beyond the zone; target at the prior control level / POC / value edge, or about 1:2 | Order management with real futures: **PRO and up** | **Rule**: bracket order, flat at 16:00 | Yes: sees entry / stop / target, approves or rejects |

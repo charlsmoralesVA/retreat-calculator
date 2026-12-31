@@ -1,7 +1,7 @@
   // ------------------------------------------------------------------ the chart's data: real-time candles with Fabio's tools
   // Index-based x axis: one slot per candle, the forming candle (GET /live, 10x a second) at the right. Heatmap columns
   // (1 s) and big trades are placed inside their candle by time. Prices autoscale to the visible candles.
-  var CH = { bars: {}, list: [], loaded: false, slot: 16, shift: 0, yZoom: 1, yPan: 0, hover: null, drag: null, queued: false, off: null, tick: 0.25,
+  var CH = { bars: {}, list: [], loaded: false, slot: 20, shift: 0, yZoom: 1, yPan: 0, hover: null, drag: null, queued: false, off: null, tick: 0.25,
              d3: true, motion: true, book: true, view: "flow",
              ly: { heat: true, bubbles: true, fp: true, abs: true, profile: true, value: true, vwap: true, ib: true, delta: true, gamma: true, ema: true, vol: true, cvd: true, stats: true, sig: true } };
   var FP_SLOT = 56;    // px per candle from which the footprint (bid x ask at every price) replaces the candle
@@ -43,7 +43,7 @@
   }
 
   // ---- candles
-  function chartReset() { CH.bars = {}; CH.list = []; CH.loaded = false; CH.shift = 0; CH.rev = (CH.rev || 0) + 1; CH.heatImg = {}; CH.at = null; CH.form = null; CH.ended = null; CH.prof = null; }
+  function chartReset() { CH.bars = {}; CH.list = []; CH.loaded = false; CH.shift = 0; CH.slot = VIEWS.flow.slot; CH.rev = (CH.rev || 0) + 1; CH.heatImg = {}; CH.at = null; CH.form = null; CH.ended = null; CH.prof = null; }
   function chartMerge(list) {
     (list || []).forEach(function (c) { if (c && c.bar) CH.bars[c.seq] = c; });
     var keys = Object.keys(CH.bars).map(Number).sort(function (a, b) { return a - b; });
@@ -192,8 +192,11 @@
    *  number half hidden behind its neighbour could be read as another number, so it is left out (the list has them all). */
   function spheres(g, list) {
     var T = theme(), n = 0; list.forEach(function (s) { sphere(g, s[0], s[1], s[2], s[3]); });
-    g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = CH.d3 ? (T.light ? "#ffffff" : "#04110c") : T.ink;
-    list.forEach(function (s, i) { var f = labelSize(s[2], s[4]); if (!f || labelCovered(list, i)) return; g.font = "600 " + f.toFixed(1) + "px " + T.mono; g.fillText(s[4], s[0], s[1] + 0.5); n++; });
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = CH.d3 ? "#ffffff" : T.ink; g.strokeStyle = "rgba(4,10,14,.72)"; g.lineWidth = 2.6; g.lineJoin = "round";
+    list.forEach(function (s, i) {
+      var f = labelSize(s[2], s[4]); if (!f || labelCovered(list, i)) return;
+      g.font = "600 " + f.toFixed(1) + "px " + T.mono; if (CH.d3) g.strokeText(s[4], s[0], s[1] + 0.5); g.fillText(s[4], s[0], s[1] + 0.5); n++;
+    });
     g.textAlign = "left"; g.textBaseline = "alphabetic"; return n;
   }
   function labelSize(r, text) { var f = Math.min(12, Math.max(9, r * 0.78)); return r >= 9 && text.length * f * 0.6 < r * 1.9 ? f : 0; }     // the figures are 0.6 em wide
@@ -204,18 +207,19 @@
     }
     return false;
   }
-  /** A big trade: a lit sphere (green bought at the offer, red sold at the bid), or a flat disc with 3D off. */
+  /** A big trade: a glass ball (green bought at the offer, red sold at the bid) that lets the candle behind it show, or a flat disc with 3D off. */
   function sphere(g, x, y, r, side) {
     var T = theme(), t = side === "B" ? T.buy : side === "A" ? T.sell : { base: T.muted, hi: T.ink, lo: T.faint }, R = Math.max(2, Math.round(r * 2) / 2), dpr = Math.min(3, window.devicePixelRatio || 1);
     var pad = 4, sz = Math.ceil((R + pad) * 2 * dpr);
     var c = sprite("sph" + (CH.d3 ? "3" : "2") + side + R + "@" + dpr, sz, sz, function (q) {
       q.scale(dpr, dpr); var m = R + pad;
       if (!CH.d3) { q.fillStyle = rgba(t.base, 0.42); q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill(); q.strokeStyle = t.base; q.lineWidth = 1.4; q.stroke(); return; }
-      var sh = q.createRadialGradient(m + 1, m + 2, R * 0.6, m + 1, m + 2, R + pad - 1); sh.addColorStop(0, "rgba(0,0,0,.45)"); sh.addColorStop(1, "rgba(0,0,0,0)"); q.fillStyle = sh; q.fillRect(0, 0, m * 2, m * 2);
-      var b = q.createRadialGradient(m - R * 0.38, m - R * 0.42, R * 0.05, m, m, R * 1.04);
-      b.addColorStop(0, mix(t.hi, "#ffffff", 0.55)); b.addColorStop(0.22, t.hi); b.addColorStop(0.58, t.base); b.addColorStop(0.92, t.lo); b.addColorStop(1, mix(t.lo, "#000000", 0.35));
-      q.globalAlpha = 0.94; q.fillStyle = b; q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill();
-      q.globalAlpha = 0.75; var rim = q.createRadialGradient(m + R * 0.3, m + R * 0.42, R * 0.35, m, m, R); rim.addColorStop(0, "rgba(255,255,255,0)"); rim.addColorStop(0.9, "rgba(255,255,255,0)"); rim.addColorStop(1, rgba(t.hi, 0.75)); q.fillStyle = rim; q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill();
+      var disc = function (fill) { q.fillStyle = fill; q.beginPath(); q.arc(m, m, R, 0, 6.2832); q.fill(); };
+      var b = q.createRadialGradient(m - R * 0.2, m - R * 0.25, R * 0.1, m, m, R);                     // the body: clear in the middle, dense at the edge
+      b.addColorStop(0, rgba(t.base, 0.42)); b.addColorStop(0.55, rgba(t.base, 0.55)); b.addColorStop(0.86, rgba(t.base, 0.82)); b.addColorStop(1, rgba(t.lo, 0.95)); disc(b);
+      var lit = q.createRadialGradient(m + R * 0.35, m + R * 0.5, 0, m + R * 0.35, m + R * 0.5, R * 0.8); lit.addColorStop(0, rgba(t.hi, 0.3)); lit.addColorStop(1, rgba(t.hi, 0)); disc(lit);   // light gathered at the far side
+      var sp = q.createRadialGradient(m - R * 0.4, m - R * 0.46, 0, m - R * 0.4, m - R * 0.46, R * 0.34); sp.addColorStop(0, "rgba(255,255,255,.9)"); sp.addColorStop(0.4, "rgba(255,255,255,.3)"); sp.addColorStop(1, "rgba(255,255,255,0)"); disc(sp);   // the reflection
+      q.strokeStyle = rgba(t.hi, 0.9); q.lineWidth = 1; q.beginPath(); q.arc(m, m, R - 0.5, 0, 6.2832); q.stroke();
     });
     g.drawImage(c, x - R - pad, y - R - pad, (R + pad) * 2, (R + pad) * 2);
   }

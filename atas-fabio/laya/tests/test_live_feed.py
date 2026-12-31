@@ -84,8 +84,46 @@ def iso(s):
     return time.mktime(time.strptime(s.split(".")[0], "%Y-%m-%dT%H:%M:%S")) - time.timezone + (float("0." + s.split(".")[1]) if "." in s else 0)
 
 
+def gamma_waits() -> None:
+    """The gamma feed's clock: FlashAlpha's requests are counted per day, so none is spent before the feed is live."""
+    import argparse
+    import datetime as dt
+    sys.path.insert(0, str(HERE.parent))
+    import gamma_feed as g
+    asked, price = [], {"now": None}
+    g.es_price, g.once = lambda bridge: price["now"], lambda a, key, post: asked.append(1)
+    a, st = argparse.Namespace(minutes=30, max_per_day=20, bridge=""), {"day": None, "count": 0, "last": 0.0, "early": 0}
+    day = dt.datetime(2026, 12, 30, 10, 0)
+    for _ in range(50):
+        g.tick(a, "k", st, day)
+    waited = not asked and st["count"] == 0
+    price["now"] = 6000.0
+    g.tick(a, "k", st, day)
+    g.tick(a, "k", st, day)
+    first = len(asked) == 1
+    st["last"] -= 1801
+    g.tick(a, "k", st, day)
+    g.tick(a, "k", st, dt.datetime(2026, 12, 30, 17, 0))
+    ok(waited and first and len(asked) == 2, "gamma: no request before the feed is live, then at once, then every 30 minutes in the session only")
+
+    def no_index_price(a, key, post):
+        asked.append(1)
+        raise RuntimeError("cannot convert index levels to futures prices yet")
+    g.once, clock, real, said = no_index_price, [1e9], g.time.time, sys.stdout
+    g.time.time, asked[:], st["day"] = (lambda: clock[0]), [], None
+    sys.stdout = open(os.devnull, "w")
+    try:
+        for _ in range(int(7.5 * 180)):            # 08:30 to 16:00, a look every 20 s, FlashAlpha never sends its index price
+            g.tick(a, "k", st, dt.datetime(2026, 12, 31, 8, 30) + dt.timedelta(seconds=clock[0] - 1e9))
+            clock[0] += 20
+    finally:
+        sys.stdout, g.time.time = said, real
+    ok(len(asked) <= 18, f"gamma: a day without an index price costs {len(asked)} requests, not the whole daily limit")
+
+
 def main() -> int:
     print("Live feed: fabio-live + fake Databento + Laya (fake Claude)")
+    gamma_waits()
     dll = build()
     cache = tempfile.mkdtemp(prefix="fabio-live-test-")
     args_file = Path(cache) / "feed_args.jsonl"
@@ -111,7 +149,7 @@ def main() -> int:
         while live.poll() is None:
             try:
                 st = get("/state")
-                if not gamma_tried and st.get("last_price"):
+                if not gamma_tried and st.get("last_price") and (st.get("feed") or {}).get("live"):
                     gamma_tried = True
                     srv = fake_flashalpha()
                     g = subprocess.run([sys.executable, str(HERE.parent / "gamma_feed.py"), "--once", "--bridge", f"http://localhost:{PORT}"],

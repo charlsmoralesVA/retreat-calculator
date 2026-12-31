@@ -26,7 +26,7 @@
 
   // Views: which tools are on and how close the chart is. All of them stay one click away in the tool rail.
   var VIEWS = {
-    flow: { off: [], slot: 16 },
+    flow: { off: [], slot: 20 },
     footprint: { off: ["heat", "bubbles", "ema"], slot: 118 },
     profile: { off: ["heat", "bubbles", "fp", "abs", "ema", "stats"], slot: 12 },
     heat: null,                                                                      // the order book second by second takes the stage; tools and zoom stay as they are
