@@ -47,8 +47,8 @@ Legend:
 | Delta / sniper levels: balanced = only outside value; swing = the strongest level even inside value | All plans (drag a profile with delta over the swing) | **Confluence** (session levels) + **Map** (swing sniper level, new) | Yes: `delta_levels_today`, `swing_delta_level` |
 | VWAP | All plans (VWAP, Anchored VWAP) | **Map**: session VWAP with ±1 / ±2 SD bands (the bands are my addition) | Yes |
 | Pre-market mapping: London + previous day, overnight profile, last line of defense | All plans (needs the 24-hour session on the chart) | **Map**: overnight high / low / POC, London high / low. Profile shape (balanced / P / V) is not classified | Yes: she builds the day's plan at 09:00 New York |
-| Initial balance / IVB breakout | All plans | **Map**: IB high / low / breakout. The IVB model rules (Model 1 / 2, statistical target) are in the missing reference; a provisional version is off by default | Yes: levels only |
-| Gap from the prior close, gap fill | All plans | **Map**: size, filled or open. The gap-model rules are missing | Yes |
+| Initial balance / IVB breakout | All plans | **Map**: IB high / low / breakout. The breakout models are `IVB-1`, `IVB-2` and a provisional retest (below), off until backtested | Yes: the levels, and `model_watch` when a model's rules are met |
+| Gap from the prior close, gap fill | All plans | **Map**: size, filled or open. The model is `GapFill` (below), off until backtested | Yes |
 
 ### Pillar 3: confirmation (battle of orders)
 | Tool | ATAS plan | Engine | Laya |
